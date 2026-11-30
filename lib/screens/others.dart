@@ -1,0 +1,351 @@
+import 'package:flutter/material.dart';
+
+import '../data/store.dart';
+import '../models.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+import 'schedule.dart';
+
+// ---------------- الإشعارات ----------------
+class NotesScreen extends StatefulWidget {
+  const NotesScreen({super.key});
+  @override
+  State<NotesScreen> createState() => _NotesScreenState();
+}
+
+class _NotesScreenState extends State<NotesScreen> {
+  Store get s => Store.i;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => s.markAllRead());
+  }
+
+  String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (t.isAfter(DateTime(2026, 12, 1))) return 'دلوقتي';
+    if (d.inMinutes.abs() < 60 && t.year == DateTime.now().year) return 'دلوقتي';
+    return '${dayNames[t.weekday]} ${ar(t.day)} ${monthNames[t.month - 1]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = s.myNotes;
+    return Scaffold(
+      appBar: const WineHeader(title: 'الإشعارات', subtitle: 'كل جديد في الخدمة'),
+      body: ListView.separated(
+        padding: const EdgeInsets.all(14),
+        itemCount: list.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        itemBuilder: (c, i) {
+          final n = list[i];
+          final m = n.massId == null ? null : s.massById(n.massId!);
+          final open = m != null && n.seat != null && m.seats[n.seat] == null && s.canClaim(m, n.seat!);
+          final icon = const {
+            NoteKind.openSlot: '✋',
+            NoteKind.reminder: '🕯️',
+            NoteKind.schedule: '📅',
+            NoteKind.approval: '✅',
+            NoteKind.message: '📢',
+            NoteKind.info: '🔔',
+          }[n.kind]!;
+          return PaperCard(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Text(icon, style: const TextStyle(fontSize: 20)),
+                const SizedBox(width: 8),
+                Expanded(child: Text(n.title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                Text(_ago(n.at), style: const TextStyle(color: C.muted, fontSize: 11.5)),
+              ]),
+              const SizedBox(height: 4),
+              Text(n.body, style: const TextStyle(height: 1.6)),
+              if (open) ...[
+                const SizedBox(height: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42), backgroundColor: C.green),
+                  onPressed: () {
+                    s.claim(m, n.seat!);
+                    setState(() {});
+                    toast(context, 'المكان بقى باسمك، ربنا يبارك خدمتك');
+                  },
+                  child: const Text('احجزه دلوقتي'),
+                ),
+              ] else if (n.kind == NoteKind.openSlot && m != null && m.seats[n.seat] != null)
+                const Padding(padding: EdgeInsets.only(top: 6), child: Text('✓ المكان اتملى', style: TextStyle(color: C.green, fontWeight: FontWeight.w700))),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------------- حسابي ----------------
+class AccountScreen extends StatelessWidget {
+  final VoidCallback onBell;
+  const AccountScreen({super.key, required this.onBell});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Store.i;
+    final d = s.me!;
+    final fam = s.family.where((x) => x.id != d.id).toList();
+    return Scaffold(
+      appBar: WineHeader(title: 'حسابي', onBell: onBell),
+      body: ListView(padding: const EdgeInsets.all(14), children: [
+        PaperCard(
+          child: Column(children: [
+            const Logo(size: 70),
+            const SizedBox(height: 8),
+            Text(d.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: C.wine)),
+            Text('${d.phone} · مواليد ${ar(d.birthYear ?? '—')}', style: const TextStyle(color: C.muted)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              if (d.isAdmin) const Pill('مسئول', bg: C.wine, fg: Colors.white) else if (d.isSupervisor) const Pill('مشرف'),
+              for (final sv in d.services) Pill(serviceLabel[sv]!, bg: C.cream),
+            ]),
+          ]),
+        ),
+        const SectionTitle('العائلة على نفس الموبايل', icon: '👨‍👦'),
+        for (final f in fam)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: PaperCard(
+              onTap: f.status == Status.approved ? () => s.switchTo(f.id) : null,
+              child: Row(children: [
+                Expanded(child: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w700))),
+                f.status == Status.approved ? const Text('ادخل بصفته ←', style: TextStyle(color: C.wine)) : const Pill('مستني الموافقة'),
+              ]),
+            ),
+          ),
+        OutlinedButton.icon(onPressed: () => _addFamily(context), icon: const Icon(Icons.person_add_alt), label: const Text('ضيف ابن أو أخ شماس')),
+        const SizedBox(height: 24),
+        OutlinedButton(onPressed: s.logout, child: const Text('تسجيل الخروج')),
+      ]),
+    );
+  }
+
+  void _addFamily(BuildContext context) {
+    final name = TextEditingController(), year = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: C.paper,
+      builder: (c) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(c).viewInsets.bottom + 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('إضافة فرد من العيلة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: C.wine)),
+          const Text('هيدخل من نفس الموبايل، وتختار "داخل بصفتك مين".', style: TextStyle(color: C.muted)),
+          const SizedBox(height: 12),
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم بالكامل')),
+          const SizedBox(height: 10),
+          TextField(controller: year, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سنة الميلاد')),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () {
+              final y = int.tryParse(year.text);
+              if (name.text.trim().split(' ').length < 3 || y == null) return;
+              Store.i.addFamily(name: name.text, birthYear: y, services: {Service.altar, Service.read});
+              Navigator.pop(c);
+              toast(context, 'الطلب راح للمسئول يوافق عليه');
+            },
+            child: const Text('إرسال للموافقة'),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------- الإدارة ----------------
+class AdminScreen extends StatefulWidget {
+  final VoidCallback onBell;
+  const AdminScreen({super.key, required this.onBell});
+  @override
+  State<AdminScreen> createState() => _AdminScreenState();
+}
+
+class _AdminScreenState extends State<AdminScreen> {
+  Store get s => Store.i;
+
+  @override
+  Widget build(BuildContext context) {
+    final month = s.bookingMonth;
+    final bk = s.bookings[month] ?? {};
+    final draft = s.drafts[month];
+    final published = s.months.containsKey(month);
+    return Scaffold(
+      appBar: WineHeader(title: 'الإدارة', badge: const Pill('مسئول'), subtitle: 'الموافقات والحجز والجدول', onBell: widget.onBell),
+      body: ListView(padding: const EdgeInsets.all(14), children: [
+        // طلبات التسجيل
+        SectionTitle('طلبات التسجيل (${ar(s.pending.length)})', icon: '🙋'),
+        if (s.pending.isEmpty) const PaperCard(child: Text('مفيش طلبات جديدة', style: TextStyle(color: C.muted))),
+        for (final d in s.pending)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: PaperCard(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(d.name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+                Text('${d.phone} · مواليد ${ar(d.birthYear ?? '—')} · ${d.services.map((x) => serviceLabel[x]).join('، ')}',
+                    style: const TextStyle(color: C.muted, fontSize: 13)),
+                if (d.familyOf != null)
+                  Text('حساب عائلي مع ${s.nameOf(d.familyOf)}', style: const TextStyle(color: C.wine, fontSize: 13, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(42), backgroundColor: C.green),
+                      onPressed: () => setState(() => s.approve(d)),
+                      child: const Text('✓ موافقة'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(42)),
+                      onPressed: () => setState(() => s.approve(d, role: Role.supervisor)),
+                      child: const Text('موافقة كمشرف'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(onPressed: () => setState(() => s.reject(d)), child: const Text('رفض', style: TextStyle(color: C.red))),
+                ]),
+              ]),
+            ),
+          ),
+
+        // الحجز
+        SectionTitle('حجز ${monthTitle(month)}', icon: '✍️'),
+        PaperCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              _stat(ar(bk.length), 'شماس حجز'),
+              _stat(ar(bk.values.fold<int>(0, (a, b) => a + b.massIds.length)), 'حجز'),
+              _stat(ar(massesOfMonth(month).where((m) => m.special == null).length), 'قداس'),
+            ]),
+            const Divider(color: C.line),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: C.wine,
+              activeTrackColor: C.goldSoft,
+              title: const Text('الحجز مفتوح', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('بيتفتح لوحده يوم ٢٠ وبيتقفل يوم ٢٨', style: TextStyle(fontSize: 12)),
+              value: s.bookingOpen,
+              onChanged: (v) => setState(() => s.setBookingOpen(v)),
+            ),
+          ]),
+        ),
+
+        // التوزيع
+        const SectionTitle('توزيع الجدول', icon: '📅'),
+        if (published)
+          PaperCard(
+              color: const Color(0xFFE8F5E9),
+              border: C.green,
+              child: Text('✓ جدول ${monthTitle(month)} منشور وكل الشمامسة شايفينه', style: const TextStyle(color: C.green, fontWeight: FontWeight.w800)))
+        else ...[
+          FilledButton.icon(
+            onPressed: () => setState(() => s.makeDraft()),
+            icon: const Icon(Icons.auto_awesome),
+            label: Text(draft == null ? 'وزّع الجدول بالقواعد' : 'وزّع تاني'),
+          ),
+          if (draft != null) ...[
+            const SizedBox(height: 10),
+            _draftSummary(draft),
+            const SizedBox(height: 10),
+            for (final m in draft.take(6)) Padding(padding: const EdgeInsets.only(bottom: 8), child: _draftMass(m)),
+            Text('… و${ar(draft.length - 6)} قداس كمان', style: const TextStyle(color: C.muted)),
+            const SizedBox(height: 10),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: C.green),
+              onPressed: () async {
+                final ok = await confirm(context, 'نشر الجدول', 'الجدول هيظهر لكل الشمامسة وهيوصلهم إشعار. تقدر تعدّل بعد النشر.', yes: 'انشر');
+                if (!ok) return;
+                setState(s.publishDraft);
+                if (context.mounted) toast(context, 'الجدول اتنشر وإشعار راح للكل');
+              },
+              child: const Text('انشر الجدول للكل'),
+            ),
+          ],
+        ],
+
+        // رسالة للكل
+        const SectionTitle('رسالة لكل الشمامسة', icon: '📢'),
+        OutlinedButton.icon(onPressed: () => _announce(context), icon: const Icon(Icons.campaign_outlined), label: const Text('اكتب إعلان')),
+        const SizedBox(height: 30),
+      ]),
+    );
+  }
+
+  Widget _stat(String n, String l) => Expanded(
+        child: Column(children: [
+          Text(n, style: const TextStyle(color: C.wine, fontSize: 24, fontWeight: FontWeight.w800)),
+          Text(l, style: const TextStyle(color: C.muted, fontSize: 12)),
+        ]),
+      );
+
+  Widget _draftSummary(List<Mass> draft) {
+    var filled = 0, total = 0;
+    final people = <String>{};
+    for (final m in draft) {
+      for (final seat in m.openSeats) {
+        total++;
+        final v = m.seats[seat];
+        if (v != null) {
+          filled++;
+          people.add(v);
+        }
+      }
+    }
+    return PaperCard(
+      color: C.cream,
+      child: Row(children: [
+        _stat('${ar(filled)}/${ar(total)}', 'مكان اتملى'),
+        _stat(ar(people.length), 'شماس اتحط'),
+        _stat(ar(total - filled), 'فاضي'),
+      ]),
+    );
+  }
+
+  Widget _draftMass(Mass m) => PaperCard(
+        padding: const EdgeInsets.all(10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${dayTitle(m.date)} · ${m.title}', style: const TextStyle(fontWeight: FontWeight.w800, color: C.wine)),
+          if (m.special != null) Text(m.special!, style: const TextStyle(color: C.muted)),
+          for (final seat in m.openSeats)
+            Text('${seatLabel[seat]}: ${m.seats[seat] == null ? '—' : s.nameOf(m.seats[seat])}', style: const TextStyle(fontSize: 13)),
+        ]),
+      );
+
+  void _announce(BuildContext context) {
+    final t = TextEditingController(), b = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: C.paper,
+      builder: (c) => Padding(
+        padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(c).viewInsets.bottom + 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('إعلان لكل الشمامسة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: C.wine)),
+          const SizedBox(height: 12),
+          TextField(controller: t, decoration: const InputDecoration(labelText: 'العنوان')),
+          const SizedBox(height: 10),
+          TextField(controller: b, maxLines: 4, decoration: const InputDecoration(labelText: 'الرسالة')),
+          const SizedBox(height: 14),
+          FilledButton(
+            onPressed: () {
+              if (t.text.trim().isEmpty) return;
+              s.announce(t.text.trim(), b.text.trim());
+              Navigator.pop(c);
+              toast(context, 'الإعلان اتبعت إشعار لكل الشمامسة');
+            },
+            child: const Text('ابعت'),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// يستخدم في main
+Widget scheduleTab(VoidCallback bell) => ScheduleScreen(onBell: bell);

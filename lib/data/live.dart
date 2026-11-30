@@ -1,0 +1,435 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+
+import '../firebase_options.dart';
+import '../models.dart';
+import 'store.dart';
+
+/// الربط بـ Firebase: الدخول برسالة SMS أول مرة ثم كلمة السر، والبيانات كلها من Firestore لحظة بلحظة.
+///
+/// شكل البيانات:
+///   users/{id}        الشماس (id = uid لصاحب الموبايل، أو id عشوائي لفرد العيلة)
+///   phones/{phone}    {uid, hasPassword} علشان نعرف ندخّله بكلمة سر ولا برسالة
+///   months/{YYYY-MM}  {masses: {massId: {date, n, special, seats: {altar1: id أو "n:الاسم"}}}}
+///   drafts/{YYYY-MM}  مسودة التوزيع قبل النشر (للمسئول)
+///   bookings/{YYYY-MM}_{id}
+///   notes/{auto}      الإشعارات جوه التطبيق
+///   config/app        {liveMonth, bookingMonth, bookingOpen, bookingCloses}
+class Live {
+  static final Live i = Live._();
+  Live._();
+
+  final _auth = FirebaseAuth.instance;
+  final _db = FirebaseFirestore.instance;
+  Store get s => Store.i;
+
+  final List<StreamSubscription> _subs = [];
+  ConfirmationResult? _webConfirm;
+  String? _verificationId;
+  String? _uid;
+
+  static Future<void> init() async {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  }
+
+  /// رسايل SMS محتاجة خطة Blaze (كارت دفع). لحد ما تتفعّل: التسجيل برقم وكلمة سر، والمسئول بيوافق.
+  static const useSms = false;
+
+  static String emailOf(String phone) => '$phone@shamamsa-zaher.app';
+
+  void start() {
+    _auth.authStateChanges().listen((u) {
+      if (u == null) {
+        _uid = null;
+        _stopData();
+        if (s.step == AuthStep.home || s.step == AuthStep.pending) s.step = AuthStep.phone;
+        s.loaded = true;
+        s.changed();
+        return;
+      }
+      _uid = u.uid;
+      _watchMe(u);
+    });
+  }
+
+  // ---------------- الدخول ----------------
+
+  Future<void> submitPhone(String phone) async {
+    try {
+      final d = await _db.doc('phones/$phone').get();
+      if (d.exists && d.data()?['hasPassword'] == true) {
+        s.step = AuthStep.password;
+        s.changed();
+        return;
+      }
+      if (!useSms) {
+        s.step = AuthStep.register;
+        s.changed();
+        return;
+      }
+      await sendCode(phone);
+    } catch (e) {
+      _err(e);
+    }
+  }
+
+  Future<void> sendCode(String phone) async {
+    final intl = '+2$phone';
+    s.busy = true;
+    s.changed();
+    try {
+      if (kIsWeb) {
+        _webConfirm = await _auth.signInWithPhoneNumber(intl);
+        s.step = AuthStep.code;
+      } else {
+        final done = Completer<void>();
+        await _auth.verifyPhoneNumber(
+          phoneNumber: intl,
+          verificationCompleted: (cred) async {
+            await _auth.signInWithCredential(cred);
+            if (!done.isCompleted) done.complete();
+          },
+          verificationFailed: (e) {
+            if (!done.isCompleted) done.completeError(e);
+          },
+          codeSent: (id, _) {
+            _verificationId = id;
+            s.step = AuthStep.code;
+            if (!done.isCompleted) done.complete();
+          },
+          codeAutoRetrievalTimeout: (_) {},
+        );
+        await done.future;
+      }
+    } catch (e) {
+      _err(e);
+    }
+    s.busy = false;
+    s.changed();
+  }
+
+  Future<void> submitCode(String code) async {
+    s.busy = true;
+    s.changed();
+    try {
+      if (kIsWeb) {
+        await _webConfirm!.confirm(code);
+      } else {
+        await _auth.signInWithCredential(PhoneAuthProvider.credential(verificationId: _verificationId!, smsCode: code));
+      }
+      s.codeVerified = true;
+      // الباقي بيكمل في _watchMe
+    } catch (e) {
+      _err(e);
+    }
+    s.busy = false;
+    s.changed();
+  }
+
+  Future<void> submitPassword(String phone, String pw) async {
+    try {
+      await _auth.signInWithEmailAndPassword(email: emailOf(phone), password: pw);
+    } catch (e) {
+      _err(e);
+    }
+  }
+
+  Future<void> _linkPassword(String phone, String pw) async {
+    var u = _auth.currentUser;
+    if (u == null) {
+      final r = await _auth.createUserWithEmailAndPassword(email: emailOf(phone), password: pw);
+      u = r.user!;
+      _uid = u.uid;
+      await _db.doc('phones/$phone').set({'uid': u.uid, 'hasPassword': true});
+      return;
+    }
+    final cred = EmailAuthProvider.credential(email: emailOf(phone), password: pw);
+    if (u.providerData.any((p) => p.providerId == 'password')) {
+      await u.updatePassword(pw);
+    } else {
+      await u.linkWithCredential(cred);
+    }
+    await _db.doc('phones/$phone').set({'uid': u.uid, 'hasPassword': true});
+  }
+
+  Future<void> setPassword(String phone, String pw) async {
+    try {
+      await _linkPassword(phone, pw);
+      s.enterAfterAuth();
+    } catch (e) {
+      _err(e);
+    }
+  }
+
+  Future<void> register({required String phone, required String name, required int birthYear, required Set<Service> services, required String password}) async {
+    try {
+      s.busy = true;
+      s.changed();
+      await _linkPassword(phone, password);
+      await _db.doc('users/$_uid').set({
+        'name': name.trim(),
+        'phone': phone,
+        'birthYear': birthYear,
+        'services': services.map((e) => e.name).toList(),
+        'role': 'deacon',
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await _addNote(to: 'admin', title: 'طلب تسجيل جديد', body: '${name.trim()} سجّل ومستني موافقتك.', kind: NoteKind.approval);
+    } catch (e) {
+      _err(e);
+    }
+  }
+
+  Future<void> logout() => _auth.signOut();
+
+  void _err(Object e) {
+    var msg = 'حصلت مشكلة، جرّب تاني';
+    if (e is FirebaseAuthException) {
+      msg = switch (e.code) {
+        'invalid-verification-code' => 'الكود غلط',
+        'wrong-password' || 'invalid-credential' || 'invalid-login-credentials' => 'كلمة السر غلط',
+        'too-many-requests' => 'محاولات كتير، استنى شوية وجرّب تاني',
+        'weak-password' => 'كلمة السر ضعيفة، خليها ٦ حروف أو أرقام على الأقل',
+        'invalid-phone-number' => 'رقم الموبايل مش مظبوط',
+        'quota-exceeded' => 'رسايل النهارده خلصت، جرّب بكرة أو كلّم المسئول',
+        'credential-already-in-use' || 'provider-already-linked' || 'email-already-in-use' => 'الرقم ده عليه حساب قبل كده، ادخل بكلمة السر',
+        _ => 'حصلت مشكلة (${e.code})',
+      };
+    }
+    debugPrint('Live error: $e');
+    s.error = msg;
+    s.busy = false;
+    s.changed();
+  }
+
+  // ---------------- البيانات ----------------
+
+  StreamSubscription? _meSub;
+
+  void _watchMe(User u) {
+    _meSub?.cancel();
+    _meSub = _db.doc('users/${u.uid}').snapshots().listen((doc) {
+      if (!doc.exists) {
+        // اتأكد بالـ SMS ولسه مالوش بيانات: تسجيل جديد
+        s.meId = null;
+        s.phone = u.phoneNumber != null ? u.phoneNumber!.replaceFirst('+2', '') : (u.email ?? '').split('@').first;
+        s.step = AuthStep.register;
+        s.loaded = true;
+        s.changed();
+        return;
+      }
+      final me = _deacon(doc.id, doc.data()!);
+      s.deacons[me.id] = me;
+      s.phone = me.phone;
+      // ممكن يكون داخل بصفة حد من العيلة
+      if (s.meId == null || s.deacons[s.meId]?.familyOf != me.id) s.meId = me.id;
+      final hasPw = u.providerData.any((p) => p.providerId == 'password');
+      if (!hasPw) {
+        s.step = AuthStep.setPassword;
+      } else {
+        s.step = me.status == Status.approved ? AuthStep.home : AuthStep.pending;
+      }
+      if (me.status == Status.approved && _subs.isEmpty) _startData(me);
+      s.loaded = true;
+      s.changed();
+    }, onError: _err);
+  }
+
+  void _startData(Deacon me) {
+    _subs.add(_db.doc('config/app').snapshots().listen((d) {
+      final c = d.data() ?? {};
+      final now = DateTime.now();
+      s.liveMonth = c['liveMonth'] as String? ?? monthKeyOf(now);
+      s.bookingMonth = c['bookingMonth'] as String? ?? nextMonthKey(monthKeyOf(now));
+      s.bookingOpen = c['bookingOpen'] as bool? ?? true;
+      final cl = c['bookingCloses'] as String?;
+      s.bookingCloses = cl != null ? DateTime.parse(cl) : DateTime(monthStart(s.bookingMonth).year, monthStart(s.bookingMonth).month - 1, 28);
+      _watchBookings();
+      s.changed();
+    }));
+    _subs.add(_db.collection('users').snapshots().listen((q) {
+      for (final d in q.docs) {
+        s.deacons[d.id] = _deacon(d.id, d.data());
+      }
+      s.changed();
+    }));
+    _subs.add(_db.collection('months').snapshots().listen((q) {
+      s.months.clear();
+      for (final d in q.docs) {
+        s.months[d.id] = _masses(d.data());
+      }
+      s.changed();
+    }));
+    _subs.add(_db.collection('notes').orderBy('at', descending: true).limit(100).snapshots().listen((q) {
+      s.notes
+        ..clear()
+        ..addAll(q.docs.map(_note));
+      s.changed();
+    }));
+    if (me.isAdmin) {
+      _subs.add(_db.collection('drafts').snapshots().listen((q) {
+        s.drafts.clear();
+        for (final d in q.docs) {
+          s.drafts[d.id] = _masses(d.data());
+        }
+        s.changed();
+      }));
+    }
+  }
+
+  StreamSubscription? _bkSub;
+  String? _bkMonth;
+  void _watchBookings() {
+    if (_bkMonth == s.bookingMonth) return;
+    _bkMonth = s.bookingMonth;
+    _bkSub?.cancel();
+    _bkSub = _db.collection('bookings').where('month', isEqualTo: s.bookingMonth).snapshots().listen((q) {
+      final m = s.bookings.putIfAbsent(s.bookingMonth, () => {})..clear();
+      for (final d in q.docs) {
+        final x = d.data();
+        m[x['deaconId'] as String] = Booking(
+          deaconId: x['deaconId'] as String,
+          month: x['month'] as String,
+          massIds: {...(x['massIds'] as List).cast<String>()},
+          services: _services(x['services']),
+          updatedAt: (x['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        );
+      }
+      s.changed();
+    });
+  }
+
+  void _stopData() {
+    for (final x in _subs) {
+      x.cancel();
+    }
+    _subs.clear();
+    _bkSub?.cancel();
+    _bkMonth = null;
+    _meSub?.cancel();
+    s.deacons.clear();
+    s.months.clear();
+    s.drafts.clear();
+    s.bookings.clear();
+    s.notes.clear();
+    s.meId = null;
+  }
+
+  // ---------------- الكتابة ----------------
+
+  Future<void> saveBooking(String deaconId, Set<String> massIds, Set<Service> services) async {
+    final ref = _db.doc('bookings/${s.bookingMonth}_$deaconId');
+    if (massIds.isEmpty) {
+      await ref.delete();
+    } else {
+      await ref.set({
+        'deaconId': deaconId,
+        'by': _uid,
+        'month': s.bookingMonth,
+        'massIds': massIds.toList()..sort(),
+        'services': services.map((e) => e.name).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
+  }
+
+  Future<void> setSeat(Mass m, Seat seat, String? value) =>
+      _db.doc('months/${m.monthKey}').update({'masses.${m.id}.seats.${seat.name}': value});
+
+  Future<void> addFamily(String name, int birthYear, Set<Service> services) async {
+    final me = s.deacons[_uid]!;
+    final ref = _db.collection('users').doc();
+    await ref.set({
+      'name': name.trim(),
+      'phone': me.phone,
+      'birthYear': birthYear,
+      'services': services.map((e) => e.name).toList(),
+      'role': 'deacon',
+      'status': 'pending',
+      'familyOf': _uid,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> setUser(String id, Map<String, Object?> data) => _db.doc('users/$id').update(data);
+
+  Future<void> setConfig(Map<String, Object?> data) => _db.doc('config/app').set(data, SetOptions(merge: true));
+
+  Future<void> saveMonth(String col, String key, List<Mass> masses) => _db.doc('$col/$key').set({'masses': {for (final m in masses) m.id: _massJson(m)}});
+
+  Future<void> deleteDraft(String key) => _db.doc('drafts/$key').delete();
+
+  Future<void> _addNote({String? to, required String title, required String body, required NoteKind kind, String? massId, Seat? seat}) =>
+      _db.collection('notes').add({
+        'to': to,
+        'title': title,
+        'body': body,
+        'kind': kind.name,
+        'at': FieldValue.serverTimestamp(),
+        'massId': massId,
+        'seat': seat?.name,
+      });
+
+  Future<void> addNote(String? to, String title, String body, NoteKind kind, {String? massId, Seat? seat}) =>
+      _addNote(to: to, title: title, body: body, kind: kind, massId: massId, seat: seat);
+
+  // ---------------- التحويل ----------------
+
+  static Set<Service> _services(Object? v) =>
+      {for (final x in (v as List? ?? const [])) ...Service.values.where((e) => e.name == x)};
+
+  Deacon _deacon(String id, Map<String, dynamic> x) => Deacon(
+        id: id,
+        name: x['name'] as String? ?? '',
+        phone: x['phone'] as String? ?? '',
+        birthYear: x['birthYear'] as int?,
+        services: _services(x['services']),
+        role: Role.values.firstWhere((e) => e.name == x['role'], orElse: () => Role.deacon),
+        status: Status.values.firstWhere((e) => e.name == x['status'], orElse: () => Status.pending),
+        familyOf: x['familyOf'] as String?,
+        createdAt: (x['createdAt'] as Timestamp?)?.toDate(),
+      );
+
+  static Map<String, Object?> _massJson(Mass m) => {
+        'date': ymd(m.date),
+        'n': m.n,
+        'special': m.special,
+        'seats': {for (final e in m.seats.entries) e.key.name: e.value},
+      };
+
+  static List<Mass> _masses(Map<String, dynamic> data) {
+    final out = <Mass>[];
+    (data['masses'] as Map<String, dynamic>? ?? {}).forEach((id, v) {
+      final x = v as Map<String, dynamic>;
+      final seats = (x['seats'] as Map<String, dynamic>? ?? {});
+      out.add(Mass(
+        id: id,
+        date: DateTime.parse(x['date'] as String),
+        n: x['n'] as int,
+        special: x['special'] as String?,
+        seats: {for (final s in Seat.values) s: seats[s.name] as String?},
+      ));
+    });
+    out.sort((a, b) => a.id.compareTo(b.id));
+    return out;
+  }
+
+  AppNote _note(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    final x = d.data();
+    return AppNote(
+      id: d.id,
+      to: x['to'] as String?,
+      title: x['title'] as String? ?? '',
+      body: x['body'] as String? ?? '',
+      kind: NoteKind.values.firstWhere((e) => e.name == x['kind'], orElse: () => NoteKind.info),
+      at: (x['at'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      massId: x['massId'] as String?,
+      seat: Seat.values.where((e) => e.name == x['seat']).firstOrNull,
+    );
+  }
+}

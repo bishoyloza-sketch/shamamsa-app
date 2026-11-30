@@ -1,0 +1,465 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../models.dart';
+import 'live.dart';
+import 'rules.dart';
+import 'scheduler.dart';
+
+enum AuthStep { phone, code, password, setPassword, register, pending, home }
+
+/// حالة التطبيق كلها. دلوقتي بتشتغل على بيانات تجريبية في الذاكرة (جدول ديسمبر الحقيقي)،
+/// ونفس الدوال دي هتتوصل بـ Firebase (Auth + Firestore + FCM) لما مشروع Firebase يبقى جاهز.
+class Store extends ChangeNotifier {
+  static final Store i = Store._();
+  Store._();
+
+  /// live = متوصل بـ Firebase. النسخة التجريبية: ?demo في اللينك أو --dart-define=DEMO=true
+  final bool live = !const bool.fromEnvironment('DEMO') && !Uri.base.queryParameters.containsKey('demo');
+  bool busy = false;
+  void changed() => notifyListeners();
+  bool codeVerified = false;
+
+  // التاريخ "النهارده" (ثابت في النسخة التجريبية)
+  DateTime get today {
+    if (!live) return DateTime(2026, 11, 30);
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day);
+  }
+
+  final Map<String, Deacon> deacons = {};
+  final Map<String, List<Mass>> months = {}; // الجداول المنشورة
+  final Map<String, List<Mass>> drafts = {}; // مسودات التوزيع قبل النشر
+  final Map<String, Map<String, Booking>> bookings = {}; // month -> deaconId -> booking
+  final List<AppNote> notes = [];
+  final Map<String, String> _passwords = {};
+  final Map<String, Set<String>> _readBy = {};
+
+  String liveMonth = '2026-12';
+  String bookingMonth = '2027-01';
+  bool bookingOpen = true;
+  DateTime bookingCloses = DateTime(2027, 1, 28);
+
+  // الدخول
+  AuthStep step = AuthStep.phone;
+  String phone = '';
+  String? meId;
+  Deacon? get me => meId == null ? null : deacons[meId];
+  String? pendingName;
+  String? error;
+
+  bool loaded = false;
+
+  Future<void> load() async {
+    if (loaded) return;
+    if (live) {
+      await Live.init();
+      Live.i.start();
+      return;
+    }
+    final js = jsonDecode(await rootBundle.loadString('assets/seed/seed.json')) as Map<String, dynamic>;
+    final byName = <String, String>{};
+    var k = 0;
+    for (final p in js['people'] as List) {
+      k++;
+      final id = 'd$k';
+      final name = p['name'] as String;
+      deacons[id] = Deacon(id: id, name: name, phone: '0101111${k.toString().padLeft(4, '0')}', birthYear: p['birthYear'] as int?);
+      byName[name] = id;
+    }
+    // حسابات النسخة التجريبية
+    final osama = byName['أسامة يوسف سمعان']!;
+    deacons[osama]!.phone = '01012345678';
+    deacons['admin'] = Deacon(id: 'admin', name: 'مسئول الشمامسة', phone: '01000000000', birthYear: 1985, role: Role.admin);
+    deacons['p1'] = Deacon(id: 'p1', name: 'بيتر عماد نصيف', phone: '01222222201', birthYear: 1999, status: Status.pending, createdAt: DateTime(2026, 11, 29));
+    deacons['p2'] = Deacon(
+        id: 'p2', name: 'كيرلس مينا عاطف', phone: '01111111111', birthYear: 2012, status: Status.pending,
+        familyOf: byName['مينا عاطف عدلى'], services: {Service.read}, createdAt: DateTime(2026, 11, 29));
+
+    final dec = <Mass>[];
+    for (final m in js['masses'] as List) {
+      final d = DateTime.parse(m['date'] as String);
+      final mass = Mass(id: m['id'] as String, date: d, n: m['n'] as int, special: m['special'] as String?);
+      final altar = (m['altar'] as List).cast<String>();
+      for (var j = 0; j < altar.length && j < 3; j++) {
+        mass.seats[[Seat.altar1, Seat.altar2, Seat.altar3][j]] = byName[altar[j]];
+      }
+      mass.seats[Seat.bakr] = byName[m['bakr']];
+      mass.seats[Seat.boulos] = byName[m['boulos']];
+      mass.seats[Seat.kath] = byName[m['kath']];
+      mass.seats[Seat.praxis] = byName[m['praxis']];
+      dec.add(mass);
+    }
+    dec.sort((a, b) => a.id.compareTo(b.id));
+    months[liveMonth] = dec;
+
+    // حجوزات يناير التجريبية: كل شماس حاجز من ٢ لـ ٧ قداسات
+    final rnd = Random(7);
+    final jan = massesOfMonth(bookingMonth).where((m) => m.special == null).toList();
+    final bk = bookings.putIfAbsent(bookingMonth, () => {});
+    for (final d in deacons.values) {
+      if (d.status != Status.approved || d.isAdmin || d.id == osama) continue;
+      if (rnd.nextDouble() < 0.15) continue;
+      final n = 2 + rnd.nextInt(6);
+      final picks = <String>{};
+      while (picks.length < n) {
+        picks.add(jan[rnd.nextInt(jan.length)].id);
+      }
+      bk[d.id] = Booking(deaconId: d.id, month: bookingMonth, massIds: picks, services: {...d.services}, updatedAt: DateTime(2026, 11, 28));
+    }
+
+    _note(null, 'الحجز اتفتح', 'حجز شهر يناير ٢٠٢٧ مفتوح دلوقتي. احجز القداسات اللي تقدر تخدم فيها.', NoteKind.info, DateTime(2026, 11, 28, 8));
+    _note(null, 'جدول ديسمبر نزل', 'جدول خدمة شهر ديسمبر ٢٠٢٦ موجود في التطبيق.', NoteKind.schedule, DateTime(2026, 11, 29, 8));
+    _note(osama, 'بكرة عندك خدمة', 'الثلاثاء ١ ديسمبر · القداس · مذبح', NoteKind.reminder, DateTime(2026, 11, 30, 8));
+    loaded = true;
+    // لقطات الشاشة في النسخة التجريبية: ?as=01012345678
+    final as = Uri.base.queryParameters['as'];
+    if (as != null) {
+      final d = _byPhone(as);
+      if (d != null) {
+        meId = d.id;
+        phone = as;
+        step = d.status == Status.approved ? AuthStep.home : AuthStep.pending;
+      }
+    }
+    if (Uri.base.queryParameters['step'] == 'register') {
+      phone = '01099998888';
+      step = AuthStep.register;
+    }
+    notifyListeners();
+  }
+
+  // ---------------- الدخول ----------------
+
+  Deacon? _byPhone(String p) {
+    for (final d in deacons.values) {
+      if (d.phone == p) return d;
+    }
+    return null;
+  }
+
+  String _cleanPhone(String p) {
+    var s = p.replaceAll(RegExp(r'[^0-9٠-٩]'), '');
+    s = s.split('').map((c) => '٠١٢٣٤٥٦٧٨٩'.contains(c) ? '٠١٢٣٤٥٦٧٨٩'.indexOf(c).toString() : c).join();
+    if (s.startsWith('20') && s.length == 12) s = '0${s.substring(2)}';
+    if (s.length == 10 && s.startsWith('1')) s = '0$s';
+    return s;
+  }
+
+  void submitPhone(String p) {
+    error = null;
+    phone = _cleanPhone(p);
+    if (!RegExp(r'^01[0125][0-9]{8}$').hasMatch(phone)) {
+      error = 'رقم الموبايل لازم يبقى ١١ رقم ويبدأ بـ 01';
+      notifyListeners();
+      return;
+    }
+    if (live) {
+      Live.i.submitPhone(phone);
+      return;
+    }
+    final d = _byPhone(phone);
+    // أول مرة: رسالة SMS. بعد كده: كلمة السر.
+    step = (d != null && _passwords.containsKey(d.id)) ? AuthStep.password : AuthStep.code;
+    notifyListeners();
+  }
+
+  void forgotPassword() {
+    if (live && !Live.useSms) {
+      error = 'كلّم مسئول الشمامسة وهو يغيّرلك كلمة السر';
+      notifyListeners();
+      return;
+    }
+    if (live) {
+      Live.i.sendCode(phone);
+      return;
+    }
+    step = AuthStep.code;
+    notifyListeners();
+  }
+
+  void submitCode(String code) {
+    error = null;
+    if (live) {
+      Live.i.submitCode(code.trim());
+      return;
+    }
+    // في النسخة التجريبية الكود 123456. في الحقيقي Firebase بيبعت SMS ويتأكد منه.
+    if (code != '123456') {
+      error = 'الكود غلط. (في النسخة التجريبية الكود 123456)';
+      notifyListeners();
+      return;
+    }
+    final d = _byPhone(phone);
+    if (d == null) {
+      step = AuthStep.register;
+    } else {
+      meId = d.id;
+      step = AuthStep.setPassword;
+    }
+    notifyListeners();
+  }
+
+  void submitPassword(String pw) {
+    error = null;
+    if (live) {
+      Live.i.submitPassword(phone, pw);
+      return;
+    }
+    final d = _byPhone(phone)!;
+    if (_passwords[d.id] != pw) {
+      error = 'كلمة السر غلط';
+      notifyListeners();
+      return;
+    }
+    meId = d.id;
+    _enter();
+  }
+
+  void setPassword(String pw) {
+    error = null;
+    if (pw.length < 6) {
+      error = 'كلمة السر ٦ حروف أو أرقام على الأقل';
+      notifyListeners();
+      return;
+    }
+    if (live) {
+      Live.i.setPassword(phone, pw);
+      return;
+    }
+    _passwords[meId!] = pw;
+    _enter();
+  }
+
+  void enterAfterAuth() {
+    if (me == null) return;
+    _enter();
+  }
+
+  void _enter() {
+    final d = me!;
+    step = d.status == Status.approved ? AuthStep.home : AuthStep.pending;
+    notifyListeners();
+  }
+
+  void register({required String name, required int birthYear, required Set<Service> services, required String password, String? familyOf}) {
+    if (live) {
+      Live.i.register(phone: phone, name: name, birthYear: birthYear, services: services, password: password);
+      return;
+    }
+    final id = 'u${DateTime.now().microsecondsSinceEpoch}';
+    deacons[id] = Deacon(
+        id: id, name: name.trim(), phone: phone, birthYear: birthYear, services: services,
+        status: Status.pending, familyOf: familyOf, createdAt: today);
+    _passwords[id] = password;
+    meId = id;
+    _note('admin', 'طلب تسجيل جديد', '${name.trim()} سجّل ومستني موافقتك.', NoteKind.approval, DateTime.now());
+    step = AuthStep.pending;
+    notifyListeners();
+  }
+
+  /// حساب عائلي: الأب يضيف ابنه أو أخوه على نفس الموبايل.
+  Deacon addFamily({required String name, required int birthYear, required Set<Service> services}) {
+    if (live) {
+      Live.i.addFamily(name, birthYear, services);
+      _note('admin', 'طلب تسجيل جديد', '${name.trim()} (حساب عائلي مع ${me!.name}) مستني موافقتك.', NoteKind.approval, DateTime.now());
+      return Deacon(id: '', name: name, phone: me!.phone);
+    }
+    final id = 'u${DateTime.now().microsecondsSinceEpoch}';
+    final d = Deacon(id: id, name: name.trim(), phone: me!.phone, birthYear: birthYear, services: services, status: Status.pending, familyOf: meId, createdAt: today);
+    deacons[id] = d;
+    _note('admin', 'طلب تسجيل جديد', '${d.name} (حساب عائلي مع ${me!.name}) مستني موافقتك.', NoteKind.approval, DateTime.now());
+    notifyListeners();
+    return d;
+  }
+
+  List<Deacon> get family => deacons.values.where((d) => d.familyOf == (me?.familyOf ?? meId) || d.id == (me?.familyOf ?? meId)).toList();
+
+  void switchTo(String id) {
+    meId = id;
+    step = deacons[id]!.status == Status.approved ? AuthStep.home : AuthStep.pending;
+    notifyListeners();
+  }
+
+  void logout() {
+    if (live) {
+      Live.i.logout();
+      return;
+    }
+    meId = null;
+    phone = '';
+    step = AuthStep.phone;
+    notifyListeners();
+  }
+
+  // ---------------- الجدول ----------------
+
+  List<Mass> massesOn(DateTime d) => (months[monthKeyOf(d)] ?? []).where((m) => ymd(m.date) == ymd(d)).toList();
+
+  Mass? massById(String id) {
+    for (final l in months.values) {
+      for (final m in l) {
+        if (m.id == id) return m;
+      }
+    }
+    return null;
+  }
+
+  /// الخانة فيها id الشماس، أو "n:الاسم" لشماس لسه ماعملش حساب (زي جدول ديسمبر المستورد)
+  String nameOf(String? id) => id == null ? '' : (id.startsWith('n:') ? id.substring(2) : (deacons[id]?.name ?? ''));
+
+  bool isMe(String? v, [String? who]) {
+    final id = who ?? meId;
+    if (v == null || id == null) return false;
+    return v == id || v == 'n:${deacons[id]?.name}';
+  }
+
+  /// خدماتي في الجدول المنشور
+  List<(Mass, Seat)> myServices([String? id]) {
+    final who = id ?? meId;
+    final out = <(Mass, Seat)>[];
+    for (final l in months.values) {
+      for (final m in l) {
+        m.seats.forEach((s, v) {
+          if (isMe(v, who)) out.add((m, s));
+        });
+      }
+    }
+    out.sort((a, b) => a.$1.id.compareTo(b.$1.id));
+    return out;
+  }
+
+  /// اعتذار: المكان بيفضى وبيروح إشعار للكل
+  void withdraw(Mass m, Seat seat) {
+    final who = m.seats[seat];
+    m.seats[seat] = null;
+    if (live) Live.i.setSeat(m, seat, null);
+    _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
+        NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
+    _note('admin', 'اعتذار', '${nameOf(who)} اعتذر عن ${seatLabel[seat]} ${dayTitle(m.date)} (${m.title}).', NoteKind.info, DateTime.now());
+    notifyListeners();
+  }
+
+  bool canClaim(Mass m, Seat seat) {
+    final d = me;
+    if (d == null || m.seats[seat] != null || !m.openSeats.contains(seat)) return false;
+    if (m.seats.values.any((v) => isMe(v))) return false;
+    if (m.date.isBefore(today)) return false;
+    return Rules.canTake(d, m, seat);
+  }
+
+  void claim(Mass m, Seat seat) {
+    m.seats[seat] = meId;
+    if (live) Live.i.setSeat(m, seat, meId);
+    for (final n in notes) {
+      if (n.massId == m.id && n.seat == seat) n.read = true;
+    }
+    _note('admin', 'المكان اتملى', '${me!.name} أخد ${seatLabel[seat]} ${dayTitle(m.date)} (${m.title}).', NoteKind.info, DateTime.now());
+    notifyListeners();
+  }
+
+  // ---------------- الحجز ----------------
+
+  Booking? myBooking([String? month]) => bookings[month ?? bookingMonth]?[meId];
+
+  int bookersOf(String massId) => (bookings[bookingMonth] ?? {}).values.where((b) => b.massIds.contains(massId)).length;
+
+  void saveBooking(Set<String> massIds, Set<Service> services) {
+    if (live) Live.i.saveBooking(meId!, massIds, services);
+    final bk = bookings.putIfAbsent(bookingMonth, () => {});
+    if (massIds.isEmpty) {
+      bk.remove(meId);
+    } else {
+      bk[meId!] = Booking(deaconId: meId!, month: bookingMonth, massIds: massIds, services: services, updatedAt: DateTime.now());
+    }
+    notifyListeners();
+  }
+
+  // ---------------- الإشعارات ----------------
+
+  int _seq = 0;
+  void _note(String? to, String title, String body, NoteKind kind, DateTime at, {String? massId, Seat? seat}) {
+    if (live) {
+      Live.i.addNote(to, title, body, kind, massId: massId, seat: seat);
+      return;
+    }
+    notes.insert(0, AppNote(id: 'n${_seq++}', to: to, title: title, body: body, kind: kind, at: at, massId: massId, seat: seat));
+  }
+
+  List<AppNote> get myNotes => notes.where((n) => n.to == null || n.to == meId || (n.to == 'admin' && (me?.isAdmin ?? false))).toList();
+  int get unread => myNotes.where((n) => !(_readBy[n.id]?.contains(meId) ?? false)).length;
+  bool isRead(AppNote n) => _readBy[n.id]?.contains(meId) ?? false;
+  void markAllRead() {
+    for (final n in myNotes) {
+      _readBy.putIfAbsent(n.id, () => {}).add(meId!);
+    }
+    notifyListeners();
+  }
+
+  // ---------------- الأدمن ----------------
+
+  List<Deacon> get pending => deacons.values.where((d) => d.status == Status.pending).toList();
+
+  void approve(Deacon d, {Role role = Role.deacon}) {
+    d.status = Status.approved;
+    d.role = role;
+    if (live) Live.i.setUser(d.id, {'status': 'approved', 'role': role.name});
+    _note(d.id, 'تمت الموافقة ✓', 'أهلًا بيك يا ${d.firstTwo}، حسابك اتفعّل وتقدر تحجز دلوقتي.', NoteKind.approval, DateTime.now());
+    notifyListeners();
+  }
+
+  void reject(Deacon d) {
+    d.status = Status.rejected;
+    if (live) Live.i.setUser(d.id, {'status': 'rejected'});
+    notifyListeners();
+  }
+
+  void setBookingOpen(bool v) {
+    bookingOpen = v;
+    if (live) Live.i.setConfig({'bookingOpen': v});
+    _note(null, v ? 'الحجز اتفتح' : 'الحجز اتقفل', v ? 'حجز ${monthTitle(bookingMonth)} مفتوح.' : 'حجز ${monthTitle(bookingMonth)} اتقفل، والجدول هينزل قريب.',
+        NoteKind.info, DateTime.now());
+    notifyListeners();
+  }
+
+  /// يشغّل التوزيع ويعمل مسودة الأدمن يراجعها قبل النشر
+  List<Mass> makeDraft() {
+    final prev = <String, int>{};
+    for (final m in months[liveMonth] ?? <Mass>[]) {
+      for (final v in m.seats.values) {
+        if (v != null) prev[v] = (prev[v] ?? 0) + 1;
+      }
+    }
+    final res = Scheduler(
+      month: bookingMonth,
+      masses: massesOfMonth(bookingMonth),
+      bookings: bookings[bookingMonth] ?? {},
+      deacons: deacons,
+      prevAppearances: prev,
+    ).run();
+    drafts[bookingMonth] = res;
+    if (live) Live.i.saveMonth('drafts', bookingMonth, res);
+    notifyListeners();
+    return res;
+  }
+
+  void publishDraft() {
+    final d = drafts.remove(bookingMonth);
+    if (d == null) return;
+    months[bookingMonth] = d;
+    if (live) {
+      Live.i.saveMonth('months', bookingMonth, d);
+      Live.i.deleteDraft(bookingMonth);
+    }
+    _note(null, 'جدول ${monthTitle(bookingMonth)} نزل', 'شوف خدمتك في جدول ${monthTitle(bookingMonth)}.', NoteKind.schedule, DateTime.now());
+    notifyListeners();
+  }
+
+  void announce(String title, String body) {
+    _note(null, title, body, NoteKind.message, DateTime.now());
+    notifyListeners();
+  }
+}

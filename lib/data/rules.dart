@@ -1,0 +1,33 @@
+import '../models.dart';
+
+/// القواعد الثابتة لكل شماس، منقولة من make_schedule.py و rules.md.
+/// بتتطابق بالاسم (أول اسمين بيكفوا).
+class Rules {
+  static const noAltar = ['عادل شفيق', 'ياسر سمير'];
+  static const noBakr = [
+    'ثروت رمزي', 'ياسر سمير', 'رأفت عطية', 'رافت عطية', 'ميخائيل يواقيم', 'مايكل يوقيم', 'عادل خيري',
+    'بافلي هاني', 'دانيال هاني', 'رأفت ميخائيل', 'رافت ميخائيل', 'وجيه فوزي', 'ناجح لبيب', 'ناجي عبدالله',
+    'ناجي عبد', 'يوسف وليم', 'عاطف زكريا', 'عاطف فريد', 'ممدوح هنري', 'رشدي راغب', 'جون باسم',
+  ];
+  static const kathOnly = ['ثروت رمزي'];
+
+  static bool _match(Deacon d, List<String> list) => list.any((p) => d.name.startsWith(p));
+
+  static bool allowed(Deacon d, Service s) {
+    if (s == Service.altar && _match(d, noAltar)) return false;
+    if (s == Service.bakr && _match(d, noBakr)) return false;
+    return true;
+  }
+
+  static Seat? onlySeat(Deacon d) => _match(d, kathOnly) ? Seat.kath : null;
+
+  static bool canTake(Deacon d, Mass m, Seat seat) {
+    if (!d.services.contains(serviceOf(seat))) return false;
+    if (!allowed(d, serviceOf(seat))) return false;
+    final only = onlySeat(d);
+    if (only != null && !isAltar(seat) && seat != only) return false;
+    final by = d.birthYear;
+    if (by != null && m.date.year - by <= 17 && (seat == Seat.boulos || seat == Seat.praxis || seat == Seat.bakr)) return false;
+    return true;
+  }
+}
