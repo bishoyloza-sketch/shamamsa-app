@@ -21,7 +21,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Store get s => Store.i;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Store.i, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.fromLTRB(22, 30, 22, 30), children: [
@@ -71,7 +73,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           _err(),
           const SizedBox(height: 16),
-          FilledButton(onPressed: s.busy ? null : () => s.submitPhone(phone.text), child: Text(s.busy ? 'بنبعت الكود…' : 'التالي')),
+          FilledButton(onPressed: s.busy ? null : () => s.submitPhone(phone.text), child: Text(s.busy ? 'لحظة…' : 'التالي')),
         ]);
       case AuthStep.code:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -105,8 +107,11 @@ class _LoginScreenState extends State<LoginScreen> {
               onSubmitted: (_) => s.submitPassword(pw.text)),
           _err(),
           const SizedBox(height: 16),
-          FilledButton(onPressed: () => s.submitPassword(pw.text), child: const Text('دخول')),
-          TextButton(onPressed: s.forgotPassword, child: const Text('نسيت كلمة السر؟ ابعتلي كود', style: TextStyle(color: C.wine))),
+          FilledButton(onPressed: s.busy ? null : () => s.submitPassword(pw.text), child: Text(s.busy ? 'لحظة…' : 'دخول')),
+          TextButton(onPressed: s.forgotPassword, child: Text(s.live ? 'نسيت كلمة السر؟' : 'نسيت كلمة السر؟ ابعتلي كود', style: const TextStyle(color: C.wine))),
+          if (s.live)
+            TextButton(onPressed: () => setState(() { s.error = null; s.step = AuthStep.register; }), child: const Text('أول مرة؟ سجّل حساب جديد', style: TextStyle(color: C.wine))),
+          TextButton(onPressed: () => setState(() { s.error = null; s.step = AuthStep.phone; }), child: const Text('غيّر الرقم', style: TextStyle(color: C.muted))),
         ]);
       case AuthStep.setPassword:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -169,7 +174,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Store.i, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     return Scaffold(
       appBar: const WineHeader(title: 'تسجيل شماس جديد', subtitle: 'البيانات دي بتروح للمسئول يوافق عليها'),
       body: ListView(padding: const EdgeInsets.all(18), children: [

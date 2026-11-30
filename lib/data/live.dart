@@ -34,6 +34,10 @@ class Live {
 
   static Future<void> init() async {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    // بعض الشبكات بتقطع الاتصال المستمر بتاع Firestore، فنستخدم long polling علشان مايعلقش.
+    if (kIsWeb) {
+      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: false);
+    }
   }
 
   /// رسايل SMS محتاجة خطة Blaze (كارت دفع). لحد ما تتفعّل: التسجيل برقم وكلمة سر، والمسئول بيوافق.
@@ -59,22 +63,26 @@ class Live {
   // ---------------- الدخول ----------------
 
   Future<void> submitPhone(String phone) async {
+    s.busy = true;
+    s.changed();
     try {
-      final d = await _db.doc('phones/$phone').get();
+      final d = await _db.doc('phones/$phone').get(const GetOptions(source: Source.server)).timeout(const Duration(seconds: 8));
       if (d.exists && d.data()?['hasPassword'] == true) {
         s.step = AuthStep.password;
-        s.changed();
-        return;
-      }
-      if (!useSms) {
+      } else if (!useSms) {
         s.step = AuthStep.register;
-        s.changed();
+      } else {
+        s.busy = false;
+        await sendCode(phone);
         return;
       }
-      await sendCode(phone);
     } catch (e) {
-      _err(e);
+      // لو الشبكة بطيئة: نطلب كلمة السر، وفيه زرار «أول مرة؟ سجّل» في نفس الشاشة.
+      debugPrint('phones lookup failed: $e');
+      s.step = AuthStep.password;
     }
+    s.busy = false;
+    s.changed();
   }
 
   Future<void> sendCode(String phone) async {
@@ -131,11 +139,19 @@ class Live {
   }
 
   Future<void> submitPassword(String phone, String pw) async {
+    s.busy = true;
+    s.changed();
     try {
-      await _auth.signInWithEmailAndPassword(email: emailOf(phone), password: pw);
+      await _auth.signInWithEmailAndPassword(email: emailOf(phone), password: pw).timeout(const Duration(seconds: 20));
     } catch (e) {
-      _err(e);
+      if (e is TimeoutException) {
+        s.error = 'النت بطيء، جرّب تاني';
+      } else {
+        _err(e);
+      }
     }
+    s.busy = false;
+    s.changed();
   }
 
   Future<void> _linkPassword(String phone, String pw) async {
