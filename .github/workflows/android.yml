@@ -19,7 +19,21 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build apk --release
+      - name: Upload key (if configured)
+        env:
+          KS: ${{ secrets.UPLOAD_KEYSTORE_B64 }}
+          KP: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > android/app/upload.jks
+            printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$KP" "$KP" > android/key.properties
+          fi
+      - run: flutter build apk --release --build-number ${{ github.run_number }}
+      - run: flutter build appbundle --release --build-number ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shamamsa-aab
+          path: build/app/outputs/bundle/release/app-release.aab
       - uses: actions/upload-artifact@v4
         with:
           name: shamamsa-apk
@@ -27,6 +41,7 @@ jobs:
       - name: Publish APK to apk branch
         run: |
           mkdir /tmp/out && cp build/app/outputs/flutter-apk/app-release.apk /tmp/out/shamamsa.apk
-          cd /tmp/out && git init -q -b apk && git add shamamsa.apk
+          cp build/app/outputs/bundle/release/app-release.aab /tmp/out/shamamsa.aab
+          cd /tmp/out && git init -q -b apk && git add shamamsa.apk shamamsa.aab
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "APK ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
