@@ -49,5 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          F="shamamsa-v${{ github.run_number }}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk shamamsa.apk
-          gh release create "v${{ github.run_number }}" shamamsa.apk --repo "${{ github.repository }}" --title "نسخة ${{ github.run_number }}" --notes "تحميل تطبيق شمامسة مارجرجس الظاهر" --latest
+          cp shamamsa.apk "$F"
+          gh release create "v${{ github.run_number }}" shamamsa.apk "$F" --repo "${{ github.repository }}" --title "نسخة ${{ github.run_number }}" --notes "تحميل تطبيق شمامسة مارجرجس الظاهر" --latest

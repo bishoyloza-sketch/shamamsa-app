@@ -32,5 +32,11 @@ h1{color:var(--wine);font-size:24px;margin:12px 0 0}.sub{color:var(--muted);marg
 </ol></div>
 <p class="note">نسخة مؤقتة لحد ما التطبيق ينزل على Google Play.</p>
 </div>
-<script>document.getElementById('apk').href='https://github.com/bishoyloza-sketch/shamamsa-app/releases/latest/download/shamamsa.apk';</script>
+<script>
+var a=document.getElementById('apk');a.href='https://github.com/bishoyloza-sketch/shamamsa-app/releases/latest/download/shamamsa.apk';
+fetch('https://api.github.com/repos/bishoyloza-sketch/shamamsa-app/releases/latest',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  var f=(j.assets||[]).filter(function(x){return /^shamamsa-v\d+\.apk$/.test(x.name)})[0];
+  if(f){a.href=f.browser_download_url;}
+}).catch(function(){});
+</script>
 </body></html>
