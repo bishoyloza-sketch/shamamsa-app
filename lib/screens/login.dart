@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/names.dart';
 import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -184,7 +185,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('رقم الموبايل: ${Store.i.phone}', style: const TextStyle(color: C.muted)),
             const SizedBox(height: 12),
-            TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم بالكامل (ثلاثي على الأقل)')),
+            NameField(controller: name, pool: () => Store.i.allNames, label: 'الاسم بالكامل (ثلاثي على الأقل)'),
             const SizedBox(height: 12),
             TextField(controller: year, keyboardType: TextInputType.number, inputFormatters: [WesternDigits()], decoration: const InputDecoration(labelText: 'سنة الميلاد')),
             const SizedBox(height: 14),

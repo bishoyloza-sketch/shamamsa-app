@@ -236,6 +236,32 @@ class _AdminScreenState extends State<AdminScreen> {
           ]),
         ),
 
+        // الحضور بالـ GPS
+        const SectionTitle('الحضور بالـ GPS', icon: '📍'),
+        PaperCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(
+                s.churchLat == null
+                    ? 'لسه مكان الكنيسة مش متحدد. وانت جوه الكنيسة دوس الزرار ده مرة واحدة.'
+                    : 'مكان الكنيسة متحدد ✓ أي شماس فاتح التطبيق جوه الكنيسة وقت القداس بيتسجل حضوره لوحده. التقرير ده ليك إنت بس.',
+                style: const TextStyle(height: 1.6)),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () async {
+                final err = await s.setChurchHere();
+                if (context.mounted) toast(context, err ?? 'اتحفظ مكان الكنيسة ✓');
+                setState(() {});
+              },
+              child: Text(s.churchLat == null ? '📍 أنا في الكنيسة دلوقتي، احفظ المكان' : '📍 حدّث مكان الكنيسة من مكاني'),
+            ),
+            const SizedBox(height: 6),
+            FilledButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AttendanceScreen())),
+              child: const Text('تقرير الحضور'),
+            ),
+          ]),
+        ),
+
         // التوزيع
         const SectionTitle('توزيع الجدول', icon: '📅'),
         if (published)
@@ -349,3 +375,62 @@ class _AdminScreenState extends State<AdminScreen> {
 
 // يستخدم في main
 Widget scheduleTab(VoidCallback bell) => ScheduleScreen(onBell: bell);
+
+
+/// تقرير الحضور بالـ GPS (للمسئول بس)
+class AttendanceScreen extends StatefulWidget {
+  const AttendanceScreen({super.key});
+  @override
+  State<AttendanceScreen> createState() => _AttendanceScreenState();
+}
+
+class _AttendanceScreenState extends State<AttendanceScreen> {
+  Store get s => Store.i;
+  late String month = s.liveMonth;
+
+  @override
+  void initState() {
+    super.initState();
+    s.loadAttendance(month);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final masses = (s.months[month] ?? []).where((m) => !m.date.isAfter(DateTime.now())).toList()..sort((a, b) => b.id.compareTo(a.id));
+    return Scaffold(
+      appBar: WineHeader(title: 'تقرير الحضور', subtitle: monthTitle(month)),
+      body: ListenableBuilder(
+        listenable: s,
+        builder: (c, _) => ListView(padding: const EdgeInsets.all(14), children: [
+          if (masses.isEmpty) const PaperCard(child: Text('لسه مفيش قداسات عدّت في الشهر ده', style: TextStyle(color: C.muted))),
+          for (final m in masses) _massCard(m),
+        ]),
+      ),
+    );
+  }
+
+  Widget _massCard(Mass m) {
+    final present = s.attendance[m.id] ?? {};
+    final scheduled = m.seats.values.whereType<String>().map(s.nameOf).toList();
+    final presentNorm = present.keys.map((e) => e.trim()).toSet();
+    final absent = scheduled.where((n) => !presentNorm.contains(n.trim())).toList();
+    String t(DateTime d) => '${ar(d.hour)}:${ar(d.minute.toString().padLeft(2, '0'))}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: PaperCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('${dayTitle(m.date)} · ${m.title}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 15.5)),
+          const SizedBox(height: 6),
+          Text('حضروا (${ar(present.length)})', style: const TextStyle(color: C.green, fontWeight: FontWeight.w800)),
+          if (present.isEmpty) const Text('—', style: TextStyle(color: C.muted)),
+          for (final e in present.entries) Text('✓ ${e.key}  ·  ${t(e.value)}', style: const TextStyle(height: 1.6)),
+          if (absent.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('في الجدول وماتسجلش حضورهم (${ar(absent.length)})', style: const TextStyle(color: C.red, fontWeight: FontWeight.w800)),
+            for (final n in absent) Text('✗ $n', style: const TextStyle(height: 1.6)),
+          ],
+        ]),
+      ),
+    );
+  }
+}

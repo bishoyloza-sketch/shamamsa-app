@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../models.dart';
 import 'live.dart';
+import 'names.dart';
 import 'rules.dart';
 import 'scheduler.dart';
 
@@ -52,6 +53,73 @@ class Store extends ChangeNotifier {
   String? error;
 
   bool loaded = false;
+
+  // ---------------- الأسامي (للاقتراح وانت بتكتب) ----------------
+  List<String> rosterNames = [];
+  Iterable<String> get allNames => {
+        for (final d in deacons.values) d.name,
+        ...rosterNames,
+        for (final ms in months.values)
+          for (final m in ms)
+            for (final v in m.seats.values)
+              if (v != null && v.startsWith('n:')) v.substring(2),
+      };
+
+  // ---------------- الحضور بالـ GPS ----------------
+  double? churchLat, churchLng;
+  double churchRadius = 150; // متر
+  /// massId → (اسم الشماس → وقت الحضور)
+  final Map<String, Map<String, DateTime>> attendance = {};
+  final Set<String> _attendedLocal = {};
+
+  /// وقت كل قداس (تقريبي): القداس الأول بدري والتاني بعده
+  (DateTime, DateTime) massWindow(Mass m) {
+    final d = m.date;
+    DateTime at(int h, int min) => DateTime(d.year, d.month, d.day, h, min);
+    final two = m.twoMasses;
+    if (two && m.n == 1) return (at(5, 30), at(9, 0));
+    if (two && m.n == 2) return (at(8, 0), at(11, 30));
+    return (at(6, 0), at(10, 0));
+  }
+
+  /// لو الشماس جوه الكنيسة وقت قداس، يتسجل حضوره (مرة واحدة لكل قداس).
+  Future<void> checkAttendance() async {
+    if (!live || me == null || me!.status != Status.approved || churchLat == null) return;
+    final now = DateTime.now();
+    final today = massesOn(now).where((m) {
+      final w = massWindow(m);
+      return now.isAfter(w.$1) && now.isBefore(w.$2) && !_attendedLocal.contains(m.id);
+    }).toList();
+    if (today.isEmpty) return;
+    final dist = await Live.i.distanceToChurch();
+    if (dist == null || dist > churchRadius) return;
+    for (final m in today) {
+      _attendedLocal.add(m.id);
+      await Live.i.recordAttendance(m, meId!, me!.name, dist);
+    }
+  }
+
+  Future<String?> setChurchHere() async => live ? Live.i.setChurchHere() : 'متاح في النسخة الحقيقية بس';
+  Future<void> loadAttendance(String month) async {
+    if (live) await Live.i.loadAttendance(month);
+  }
+
+  /// المسئول: يحط اسم في خانة أو يشيله (غاب من غير اعتذار)
+  void adminSetSeat(Mass m, Seat seat, String? name) {
+    final old = m.seats[seat];
+    String? v;
+    if (name != null && name.trim().isNotEmpty) {
+      final n = normName(name);
+      final d = deacons.values.where((x) => normName(x.name) == n).firstOrNull;
+      v = d?.id ?? 'n:${name.trim()}';
+    }
+    m.seats[seat] = v;
+    if (live) Live.i.setSeat(m, seat, v);
+    _note('admin', 'تعديل في الجدول',
+        '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]}: ${old == null ? '—' : nameOf(old)} ← ${v == null ? 'فاضي' : nameOf(v)}', NoteKind.info, DateTime.now());
+    notifyListeners();
+  }
+
 
   Future<void> load() async {
     if (loaded) return;

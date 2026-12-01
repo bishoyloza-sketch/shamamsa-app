@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/names.dart';
 import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -619,10 +620,13 @@ class _Grid extends StatelessWidget {
     }
     final id = m.seats[seat];
     final future = !m.date.isBefore(s.today);
+    final admin = s.me?.isAdmin == true;
     if (id == null) {
       final can = future && s.canClaim(m, seat);
       return InkWell(
-        onTap: can
+        onTap: admin
+            ? () => adminSeatSheet(context, m, seat, onChange)
+            : can
             ? () async {
                 final ok = await confirm(context, 'تاخد المكان ده؟', '${seatLabel[seat]} · ${dayTitle(m.date)} · ${m.title}', yes: 'أيوه، احجزه');
                 if (!ok) return;
@@ -645,7 +649,9 @@ class _Grid extends StatelessWidget {
     final shown = short ? full.split(RegExp(r'\s+')).take(2).join(' ') : full;
     return InkWell(
       onTap: () {
-        if (mine && future) {
+        if (admin) {
+          adminSeatSheet(context, m, seat, onChange);
+        } else if (mine && future) {
           withdrawFlow(context, m, seat, onChange);
         } else {
           toast(context, '$full · ${seatLabel[seat]}');
@@ -668,4 +674,50 @@ class _Grid extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// المسئول: يشيل اسم (غاب من غير اعتذار) أو يحط حد بداله.
+Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallback done) async {
+  final s = Store.i;
+  final cur = m.seats[seat];
+  final ctl = TextEditingController();
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: C.paper,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (c) => Padding(
+      padding: EdgeInsets.fromLTRB(18, 16, 18, 18 + MediaQuery.of(c).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('${seatLabel[seat]} · ${dayTitle(m.date)}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 17)),
+        Text(m.title, style: const TextStyle(color: C.muted)),
+        const SizedBox(height: 10),
+        Text(cur == null ? 'الخانة فاضية' : 'دلوقتي: ${s.nameOf(cur)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+        const SizedBox(height: 12),
+        NameField(controller: ctl, pool: () => s.allNames, label: 'حط حد بداله (اكتب الاسم)', autofocus: true),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: () {
+            if (ctl.text.trim().split(RegExp(r'\s+')).length < 2) return;
+            s.adminSetSeat(m, seat, ctl.text);
+            Navigator.pop(c);
+            done();
+            toast(context, 'اتحط ${ctl.text.trim()}');
+          },
+          child: const Text('حفظ البديل'),
+        ),
+        if (cur != null)
+          TextButton(
+            onPressed: () {
+              s.adminSetSeat(m, seat, null);
+              Navigator.pop(c);
+              done();
+              toast(context, 'الخانة بقت فاضية');
+            },
+            child: const Text('شيل الاسم (غاب)', style: TextStyle(color: C.red, fontWeight: FontWeight.w700)),
+          ),
+      ]),
+    ),
+  );
 }

@@ -54,6 +54,22 @@ service cloud.firestore {
       allow update, delete: if admin();
     }
 
+    // أسامي الكشف بس (من غير موبايلات) علشان اقتراح الاسم في التسجيل
+    match /roster/{r} {
+      allow read: if true;
+      allow write: if admin();
+    }
+
+    // الحضور بالـ GPS: الشماس بيسجل حضوره بس، والمسئولين بس اللي يشوفوا
+    match /attendance/{a} {
+      allow get: if supervisor() || (signedIn() && a.matches('.*_' + request.auth.uid));
+      allow list: if supervisor();
+      allow create: if approved() && request.resource.data.uid == request.auth.uid
+        && a == request.resource.data.massId + '_' + request.auth.uid;
+      allow update: if false;
+      allow delete: if admin();
+    }
+
     match /config/{c} {
       allow read: if approved();
       allow write: if admin();

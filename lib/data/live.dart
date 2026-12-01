@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../firebase_options.dart';
 import '../models.dart';
@@ -46,6 +47,10 @@ class Live {
   static String emailOf(String phone) => '$phone@shamamsa-zaher.app';
 
   void start() {
+    // أسامي الكشف للاقتراح في التسجيل (أسامي بس)
+    _db.doc('roster/names').get().then((d) {
+      s.rosterNames = ((d.data()?['names'] as List?) ?? []).cast<String>();
+    }).catchError((_) {});
     _auth.authStateChanges().listen((u) {
       if (u == null) {
         _uid = null;
@@ -263,6 +268,10 @@ class Live {
       s.liveMonth = c['liveMonth'] as String? ?? monthKeyOf(now);
       s.bookingMonth = c['bookingMonth'] as String? ?? nextMonthKey(monthKeyOf(now));
       s.bookingOpen = c['bookingOpen'] as bool? ?? true;
+      final ch = c['church'] as Map<String, dynamic>?;
+      s.churchLat = (ch?['lat'] as num?)?.toDouble();
+      s.churchLng = (ch?['lng'] as num?)?.toDouble();
+      s.churchRadius = (ch?['radius'] as num?)?.toDouble() ?? 150;
       final cl = c['bookingCloses'] as String?;
       s.bookingCloses = cl != null ? DateTime.parse(cl) : DateTime(monthStart(s.bookingMonth).year, monthStart(s.bookingMonth).month - 1, 28);
       _watchBookings();
@@ -352,6 +361,51 @@ class Live {
         'updatedAt': FieldValue.serverTimestamp(),
       });
     }
+  }
+
+  // ---------------- الحضور بالـ GPS ----------------
+  Future<Position?> currentPosition() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var p = await Geolocator.checkPermission();
+      if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+      if (p == LocationPermission.denied || p == LocationPermission.deniedForever) return null;
+      return await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 20)));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<double?> distanceToChurch() async {
+    final p = await currentPosition();
+    if (p == null || s.churchLat == null) return null;
+    return Geolocator.distanceBetween(p.latitude, p.longitude, s.churchLat!, s.churchLng!);
+  }
+
+  Future<void> recordAttendance(Mass m, String uid, String name, double dist) async {
+    final ref = _db.doc('attendance/${m.id}_$uid');
+    if ((await ref.get()).exists) return;
+    await ref.set({'massId': m.id, 'month': m.monthKey, 'uid': uid, 'name': name, 'dist': dist.round(), 'at': FieldValue.serverTimestamp()});
+  }
+
+  /// المسئول: يحفظ مكان الكنيسة من مكانه دلوقتي
+  Future<String?> setChurchHere() async {
+    final p = await currentPosition();
+    if (p == null) return 'مش قادر أوصل للموقع. افتح الـ GPS واسمح للتطبيق بالموقع.';
+    await _db.doc('config/app').set({
+      'church': {'lat': p.latitude, 'lng': p.longitude, 'radius': s.churchRadius, 'accuracy': p.accuracy.round()}
+    }, SetOptions(merge: true));
+    return null;
+  }
+
+  Future<void> loadAttendance(String month) async {
+    final q = await _db.collection('attendance').where('month', isEqualTo: month).get();
+    for (final d in q.docs) {
+      final x = d.data();
+      final at = (x['at'] as Timestamp?)?.toDate() ?? DateTime.now();
+      s.attendance.putIfAbsent(x['massId'] as String, () => {})[x['name'] as String? ?? ''] = at;
+    }
+    s.changed();
   }
 
   Future<void> setSeat(Mass m, Seat seat, String? value) =>
