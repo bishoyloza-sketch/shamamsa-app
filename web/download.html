@@ -21,7 +21,7 @@ h1{color:var(--wine);font-size:24px;margin:12px 0 0}.sub{color:var(--muted);marg
 <img class="logo" src="icons/Icon-512.png" alt="">
 <h1>شمامسة مارجرجس الظاهر</h1>
 <p class="sub">جدول الخدمة والحجز والاعتذار من موبايلك</p>
-<a class="btn main" id="apk" href="#">⬇️ تحميل التطبيق للأندرويد</a>
+<a class="btn main" id="apk" href="https://github.com/bishoyloza-sketch/shamamsa-app/releases/download/v8/shamamsa-v8.apk">⬇️ تحميل التطبيق للأندرويد<br><small id="ver" style="font-weight:600;font-size:13px;opacity:.85">آخر نسخة: 1.0.8</small></a>
 <a class="btn alt" href="/">🌐 افتح النسخة اللي على الإنترنت (للآيفون وأي جهاز)</a>
 <div class="card"><h2>إزاي تنزّل التطبيق؟</h2><ol>
 <li>دوس على زرار «تحميل التطبيق». لو فتحت اللينك من الواتساب، دوس على النقط الثلاثة فوق واختار «فتح في Chrome».</li>
@@ -33,10 +33,11 @@ h1{color:var(--wine);font-size:24px;margin:12px 0 0}.sub{color:var(--muted);marg
 <p class="note">نسخة مؤقتة لحد ما التطبيق ينزل على Google Play.</p>
 </div>
 <script>
-var a=document.getElementById('apk');a.href='https://github.com/bishoyloza-sketch/shamamsa-app/releases/latest/download/shamamsa.apk';
-fetch('https://api.github.com/repos/bishoyloza-sketch/shamamsa-app/releases/latest',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+var a=document.getElementById('apk'),v=document.getElementById('ver');
+fetch('https://api.github.com/repos/bishoyloza-sketch/shamamsa-app/releases/latest?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
   var f=(j.assets||[]).filter(function(x){return /^shamamsa-v\d+\.apk$/.test(x.name)})[0];
-  if(f){a.href=f.browser_download_url;}
+  var n=parseInt((j.tag_name||'').replace('v',''),10);
+  if(f&&n>=8){a.href=f.browser_download_url;v.textContent='آخر نسخة: 1.0.'+n;}
 }).catch(function(){});
 </script>
 </body></html>
