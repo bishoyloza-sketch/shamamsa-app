@@ -28,8 +28,8 @@ jobs:
             echo "$KS" | base64 -d > android/app/upload.jks
             printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$KP" "$KP" > android/key.properties
           fi
-      - run: flutter build apk --release --build-number ${{ github.run_number }}
-      - run: flutter build appbundle --release --build-number ${{ github.run_number }}
+      - run: flutter build apk --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
+      - run: flutter build appbundle --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: shamamsa-aab

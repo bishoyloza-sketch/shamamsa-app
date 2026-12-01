@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/store.dart';
 import '../models.dart';
@@ -182,3 +183,43 @@ Future<bool> confirm(BuildContext context, String title, String body, {String ye
 
 void toast(BuildContext context, String msg) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating));
+
+/// بيحوّل الأرقام العربي (٠١٢…) والفارسي لأرقام إنجليزي، ويسيب الأرقام بس.
+class WesternDigits extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final t = toWesternDigits(newValue.text).replaceAll(RegExp(r'[^0-9]'), '');
+    return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+  }
+}
+
+String toWesternDigits(String s) => s.split('').map((c) {
+      const a = '٠١٢٣٤٥٦٧٨٩', p = '۰۱۲۳۴۵۶۷۸۹';
+      if (a.contains(c)) return a.indexOf(c).toString();
+      if (p.contains(c)) return p.indexOf(c).toString();
+      return c;
+    }).join();
+
+/// خانة كلمة السر: أرقام بس، وكيبورد الأرقام دايمًا (علشان الكبار).
+class PinField extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final bool autofocus;
+  final ValueChanged<String>? onSubmitted;
+  const PinField({super.key, required this.controller, required this.label, this.autofocus = false, this.onSubmitted});
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: TextField(
+          controller: controller,
+          obscureText: true,
+          autofocus: autofocus,
+          keyboardType: TextInputType.number,
+          inputFormatters: [WesternDigits()],
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 22, letterSpacing: 6, fontWeight: FontWeight.w700),
+          decoration: InputDecoration(labelText: label, hintText: 'أرقام بس', hintTextDirection: TextDirection.rtl),
+          onSubmitted: onSubmitted,
+        ),
+      );
+}

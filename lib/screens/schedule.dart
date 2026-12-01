@@ -12,55 +12,207 @@ class ScheduleScreen extends StatefulWidget {
   State<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
+/// ألوان الجدول الهادية (زي البوستر بس أنضف)
+class _T {
+  static const sheet = Color(0xFFFFFDF8);
+  static const head = Color(0xFFFBF3E2);
+  static const altar = Color(0xFFF8F0DE);
+  static const rule = Color(0xFFF1E7D4);
+  static const ruleStrong = Color(0xFFEADCBC);
+  static const label = Color(0xFF9A6A52);
+  static const special = Color(0xFF3A4A6B);
+}
+
 class _ScheduleScreenState extends State<ScheduleScreen> {
-  int tab = 0; // 0 الأسبوع، 1 الشهر، 2 خدمتي
+  int zoom = 1; // 0 اليوم، 1 الأسبوع، 2 الشهر
   late String month = Store.i.liveMonth;
-  late DateTime week = weekStart(Store.i.today.add(const Duration(days: 1)));
+  late DateTime week = weekStart(_firstDay());
+  late DateTime day = _firstDay();
   DateTime? selected;
+  PageController? _dayPager;
 
   Store get s => Store.i;
-
   List<String> get monthKeys => s.months.keys.toList()..sort();
+
+  DateTime _firstDay() {
+    final t = Store.i.today;
+    final d = DateTime(t.year, t.month, t.day);
+    final days = _allDays();
+    if (days.isEmpty) return d;
+    return days.firstWhere((x) => !x.isBefore(d), orElse: () => days.last);
+  }
+
+  /// كل الأيام اللي فيها قداسات في الجداول المنشورة
+  List<DateTime> _allDays() {
+    final set = <String, DateTime>{};
+    for (final ms in Store.i.months.values) {
+      for (final m in ms) {
+        set[ymd(m.date)] = DateTime(m.date.year, m.date.month, m.date.day);
+      }
+    }
+    return set.values.toList()..sort();
+  }
+
+  @override
+  void dispose() {
+    _dayPager?.dispose();
+    super.dispose();
+  }
+
+  void _openDay(DateTime d) => setState(() {
+        day = d;
+        zoom = 0;
+        _dayPager?.dispose();
+        _dayPager = null;
+      });
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: WineHeader(title: 'جدول الخدمة', subtitle: monthTitle(month), onBell: widget.onBell),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
-          child: _Segmented(labels: const ['الأسبوع', 'الشهر', 'خدمتي'], value: tab, onChanged: (v) => setState(() => tab = v)),
-        ),
-        Expanded(child: [_weekView, _monthView, _myView][tab]()),
+      body: Stack(children: [
+        Positioned.fill(child: [_dayView, _weekView, _monthView][zoom]()),
+        Positioned(left: 0, right: 0, bottom: 8, child: Center(child: _zoomBar())),
       ]),
     );
   }
 
-  // ---------------- الأسبوع ----------------
-  Widget _weekView() {
-    final days = [for (var i = 0; i < 7; i++) DateTime(week.year, week.month, week.day + i)].where((d) => hasMass(d) && s.months.containsKey(monthKeyOf(d))).toList();
-    final mine = s.myServices().where((x) => !x.$1.date.isBefore(s.today)).toList();
-    return ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
-      Row(children: [
-        _arrow(Icons.chevron_right, () => setState(() => week = week.subtract(const Duration(days: 7)))),
-        Expanded(
-          child: Column(children: [
-            Text(_weekName(week), style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 18)),
-            Text('${dayTitle(week)} ← ${dayTitle(week.add(const Duration(days: 6)))}', style: const TextStyle(color: C.muted, fontSize: 12.5)),
-          ]),
-        ),
-        _arrow(Icons.chevron_left, () => setState(() => week = week.add(const Duration(days: 7)))),
+  // ---------------- الزرار الرفيع تحت ----------------
+  Widget _zoomBar() {
+    const labels = ['اليوم', 'الأسبوع', 'الشهر'];
+    return Container(
+      width: 232,
+      height: 32,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAF0),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: C.line),
+        boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+      ),
+      child: Row(children: [
+        for (var i = 0; i < 3; i++)
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() {
+                if (i == 1) week = weekStart(day);
+                zoom = i;
+              }),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: zoom == i ? C.wine : Colors.transparent, borderRadius: BorderRadius.circular(10)),
+                child: Text(labels[i], style: TextStyle(color: zoom == i ? Colors.white : C.muted, fontWeight: FontWeight.w700, fontSize: 12.5)),
+              ),
+            ),
+          ),
       ]),
-      const SizedBox(height: 10),
-      if (mine.isNotEmpty) _nextService(mine.first),
-      if (days.isEmpty) const PaperCard(child: Text('جدول الأسبوع ده لسه مانزلش', style: TextStyle(color: C.muted))),
-      for (final d in days) ...[
-        SectionTitle('${dayNames[d.weekday]}  ${ar(d.day)} ${monthNames[d.month - 1]}'),
-        if (s.massesOn(d).isEmpty)
-          const PaperCard(child: Text('الجدول لسه مانزلش', style: TextStyle(color: C.muted)))
-        else
-          for (final m in s.massesOn(d)) Padding(padding: const EdgeInsets.only(bottom: 10), child: MassCard(mass: m, onChange: () => setState(() {}))),
-      ],
+    );
+  }
+
+  Widget _navRow({required String title, String? sub, required VoidCallback? prev, required VoidCallback? next, Widget? trailing}) {
+    Widget arrow(IconData i, VoidCallback? f) => IconButton(
+          visualDensity: VisualDensity.compact,
+          onPressed: f,
+          icon: Icon(i, color: f == null ? C.line : C.gold, size: 28),
+        );
+    return Row(children: [
+      arrow(Icons.chevron_right, prev),
+      Expanded(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(title, textAlign: TextAlign.center, style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 16)),
+          if (sub != null) Text(sub, style: const TextStyle(color: C.muted, fontSize: 11.5)),
+        ]),
+      ),
+      arrow(Icons.chevron_left, next),
+      if (trailing != null) trailing,
+    ]);
+  }
+
+  Widget _myButton() => TextButton(
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 8)),
+        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(appBar: const WineHeader(title: 'خدمتي'), body: StatefulBuilder(builder: (c, set) => _myView())))),
+        child: const Text('⭐ خدمتي', style: TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 12.5)),
+      );
+
+  // ---------------- اليوم ----------------
+  Widget _dayView() {
+    final days = _allDays();
+    if (days.isEmpty) return const Center(child: Text('الجدول لسه مانزلش', style: TextStyle(color: C.muted)));
+    var idx = days.indexWhere((d) => ymd(d) == ymd(day));
+    if (idx < 0) idx = 0;
+    _dayPager ??= PageController(initialPage: idx);
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+        child: _navRow(
+          title: dayTitle(days[idx]),
+          prev: idx > 0 ? () => _dayPager!.previousPage(duration: const Duration(milliseconds: 250), curve: Curves.easeOut) : null,
+          next: idx < days.length - 1 ? () => _dayPager!.nextPage(duration: const Duration(milliseconds: 250), curve: Curves.easeOut) : null,
+          trailing: _myButton(),
+        ),
+      ),
+      Expanded(
+        child: PageView.builder(
+          controller: _dayPager,
+          itemCount: days.length,
+          onPageChanged: (i) => setState(() {
+            day = days[i];
+            month = monthKeyOf(days[i]);
+          }),
+          itemBuilder: (c, i) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 60),
+            child: _Grid(masses: s.massesOn(days[i]), rowH: 40, font: 14.5, labelW: 92, showDay: false, onChange: () => setState(() {})),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  // ---------------- الأسبوع (صفحة واحدة) ----------------
+  Widget _weekView() {
+    final ms = <Mass>[for (var i = 0; i < 7; i++) ...s.massesOn(DateTime(week.year, week.month, week.day + i))];
+    final groups = <List<Mass>>[for (var i = 0; i < ms.length; i += 3) ms.sublist(i, i + 3 > ms.length ? ms.length : i + 3)];
+    final fri = week.add(const Duration(days: 6));
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
+        child: _navRow(
+          title: _weekName(week),
+          sub: '${ar(week.day)} ${monthNames[week.month - 1]} – ${ar(fri.day)} ${monthNames[fri.month - 1]}',
+          prev: () => setState(() {
+            week = week.subtract(const Duration(days: 7));
+            month = monthKeyOf(week.add(const Duration(days: 6)));
+          }),
+          next: () => setState(() {
+            week = week.add(const Duration(days: 7));
+            month = monthKeyOf(week.add(const Duration(days: 6)));
+          }),
+          trailing: _myButton(),
+        ),
+      ),
+      Expanded(
+        child: groups.isEmpty
+            ? const Center(child: Text('جدول الأسبوع ده لسه مانزلش', style: TextStyle(color: C.muted)))
+            : LayoutBuilder(builder: (c, box) {
+                // كل الأسبوع لازم يدخل في الشاشة: نحسب ارتفاع السطر من المساحة المتاحة
+                const headH = 34.0, gap = 8.0, bottom = 48.0;
+                final avail = box.maxHeight - bottom - groups.length * (headH + gap + 2);
+                final rowH = (avail / (groups.length * 7)).clamp(17.0, 30.0);
+                final font = (rowH * .55).clamp(10.0, 13.0);
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, bottom),
+                  child: Column(children: [
+                    for (final g in groups)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: gap),
+                        child: _Grid(masses: g, slots: 3, rowH: rowH, font: font, labelW: 66, showDay: true, headH: headH, short: true, onOpenDay: _openDay, onChange: () => setState(() {})),
+                      ),
+                  ]),
+                );
+              }),
+      ),
     ]);
   }
 
@@ -69,20 +221,6 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     const ord = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس'];
     return 'الأسبوع ${ord[(fri.day - 1) ~/ 7]} من ${monthNames[fri.month - 1]}';
   }
-
-  Widget _nextService((Mass, Seat) x) => Container(
-        margin: const EdgeInsets.only(bottom: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(color: C.goldSoft, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.gold, width: 1.5)),
-        child: Row(children: [
-          const Text('⭐', style: TextStyle(fontSize: 18)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text('خدمتك الجاية: ${dayTitle(x.$1.date)} · ${x.$1.title} · ${seatLabel[x.$2]}',
-                style: const TextStyle(fontWeight: FontWeight.w700, color: C.wineDark)),
-          ),
-        ]),
-      );
 
   Widget _arrow(IconData i, VoidCallback f) => Material(
         color: C.card,
@@ -103,7 +241,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     final keys = monthKeys;
     final idx = keys.indexOf(month);
     final sel = selected;
-    return ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 24), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 60), children: [
       Row(children: [
         _arrow(Icons.chevron_right, idx > 0 ? () => setState(() => month = keys[idx - 1]) : () {}),
         Expanded(child: Text(monthTitle(month), textAlign: TextAlign.center, style: const TextStyle(color: C.wine, fontSize: 20, fontWeight: FontWeight.w800))),
@@ -150,7 +288,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     return Opacity(
       opacity: inMonth ? 1 : .35,
       child: InkWell(
-        onTap: inMonth && !noMass ? () => setState(() => selected ? this.selected = null : this.selected = d) : null,
+        onTap: inMonth && !noMass ? () => _openDay(d) : null,
         borderRadius: BorderRadius.circular(12),
         child: Container(
           decoration: BoxDecoration(
@@ -351,35 +489,6 @@ class _NameChip extends StatelessWidget {
   }
 }
 
-class _Segmented extends StatelessWidget {
-  final List<String> labels;
-  final int value;
-  final ValueChanged<int> onChanged;
-  const _Segmented({required this.labels, required this.value, required this.onChanged});
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(color: const Color(0xFFEDE3CF), borderRadius: BorderRadius.circular(14)),
-        child: Row(children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: InkWell(
-                onTap: () => onChanged(i),
-                borderRadius: BorderRadius.circular(10),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  decoration: BoxDecoration(color: value == i ? C.wine : Colors.transparent, borderRadius: BorderRadius.circular(10)),
-                  child: Text(labels[i],
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: value == i ? Colors.white : C.muted, fontWeight: FontWeight.w700)),
-                ),
-              ),
-            ),
-        ]),
-      );
-}
-
 class _Legend extends StatelessWidget {
   final Color color, border;
   final String text;
@@ -390,4 +499,173 @@ class _Legend extends StatelessWidget {
         const SizedBox(width: 5),
         Text(text, style: const TextStyle(fontSize: 12, color: C.muted)),
       ]);
+}
+
+
+/// جدول على شكل البوستر: عمود العناوين على اليمين وعمود لكل قداس.
+class _Grid extends StatelessWidget {
+  final List<Mass> masses;
+  final int? slots; // عدد الأعمدة الثابت (في الأسبوع ٣)
+  final double rowH, font, labelW, headH;
+  final bool showDay, short;
+  final void Function(DateTime)? onOpenDay;
+  final VoidCallback onChange;
+  const _Grid({required this.masses, this.slots, required this.rowH, required this.font, required this.labelW, required this.showDay, this.headH = 40, this.short = false, this.onOpenDay, required this.onChange});
+
+  static const readings = [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis];
+
+  @override
+  Widget build(BuildContext context) {
+    final n = slots ?? masses.length;
+    final cols = [for (var i = 0; i < n; i++) i < masses.length ? masses[i] : null];
+    final labelStyle = TextStyle(color: _T.label, fontWeight: FontWeight.w700, fontSize: font * .9);
+    Widget label(String t, {Color? color, double? h, Color? bg}) => Container(
+          width: labelW,
+          height: h ?? rowH,
+          color: bg,
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsetsDirectional.only(start: 8, end: 2),
+          child: FittedBox(fit: BoxFit.scaleDown, child: Text(t, maxLines: 1, style: labelStyle.copyWith(color: color))),
+        );
+    Widget column(Mass? m) {
+      final cells = <Widget>[];
+      // رأس العمود
+      cells.add(GestureDetector(
+        onTap: m != null && onOpenDay != null ? () => onOpenDay!(m.date) : null,
+        child: Container(
+          height: headH,
+          decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [_T.head, _T.sheet])),
+          alignment: Alignment.center,
+          child: m == null
+              ? null
+              : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(text: showDay ? dayNames[m.date.weekday] : (m.special ?? m.title)),
+                      if (showDay && m.twoMasses) TextSpan(text: m.n == 1 ? ' الأول' : ' الثاني', style: TextStyle(color: C.gold, fontSize: font * .8)),
+                    ]),
+                    maxLines: 1,
+                    style: TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: font * 1.1, height: 1.2),
+                  ),
+                  if (showDay) Text('${ar(m.date.day)} ${monthNames[m.date.month - 1]}', style: TextStyle(color: C.muted, fontSize: font * .82, height: 1.15)),
+                ]),
+        ),
+      ));
+      if (m == null) {
+        cells.add(Container(height: rowH * 7, color: const Color(0xFFFBF8F1)));
+      } else if (m.special != null) {
+        cells.add(Container(
+          height: rowH * 7,
+          color: const Color(0xFFFBF8F1),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: _T.special, borderRadius: BorderRadius.circular(8)),
+            child: Text(m.special!, textAlign: TextAlign.center, style: TextStyle(color: const Color(0xFFF1DFAE), fontWeight: FontWeight.w800, fontSize: font)),
+          ),
+        ));
+      } else {
+        final open = m.openSeats;
+        cells.add(Container(
+          decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
+          child: Column(children: [for (final seat in [Seat.altar1, Seat.altar2, Seat.altar3]) _cell(context, m, seat, open.contains(seat))]),
+        ));
+        for (var i = 0; i < readings.length; i++) {
+          cells.add(Container(
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: i == 0 ? _T.ruleStrong : _T.rule))),
+            child: _cell(context, m, readings[i], open.contains(readings[i])),
+          ));
+        }
+      }
+      return Expanded(
+        child: Container(
+          decoration: const BoxDecoration(border: BorderDirectional(start: BorderSide(color: _T.rule))),
+          child: Column(children: cells),
+        ),
+      );
+    }
+
+    final labels = Column(children: [
+      SizedBox(height: headH, width: labelW),
+      Container(
+        decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
+        child: label('خدام المذبح', color: C.wine, h: rowH * 3),
+      ),
+      for (var i = 0; i < readings.length; i++)
+        Container(
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: i == 0 ? _T.ruleStrong : _T.rule))),
+          child: label(seatLabel[readings[i]]!),
+        ),
+    ]);
+
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: _T.sheet, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFECDFC3))),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [labels, for (final m in cols) column(m)]),
+    );
+  }
+
+  Widget _cell(BuildContext context, Mass m, Seat seat, bool exists) {
+    final s = Store.i;
+    if (!exists) {
+      // مفيش المكان ده في القداس (زي إنجيل باكر في القداس التاني)
+      final hatch = !isAltar(seat);
+      return Container(
+        height: rowH,
+        decoration: hatch ? const BoxDecoration(color: Color(0xFFF7F0E2)) : null,
+        alignment: Alignment.center,
+        child: hatch ? Text('—', style: TextStyle(color: const Color(0xFFD6C8AE), fontSize: font)) : null,
+      );
+    }
+    final id = m.seats[seat];
+    final future = !m.date.isBefore(s.today);
+    if (id == null) {
+      final can = future && s.canClaim(m, seat);
+      return InkWell(
+        onTap: can
+            ? () async {
+                final ok = await confirm(context, 'تاخد المكان ده؟', '${seatLabel[seat]} · ${dayTitle(m.date)} · ${m.title}', yes: 'أيوه، احجزه');
+                if (!ok) return;
+                s.claim(m, seat);
+                onChange();
+                if (context.mounted) toast(context, 'ربنا يبارك خدمتك، المكان بقى باسمك');
+              }
+            : null,
+        child: SizedBox(
+          height: rowH,
+          child: Center(
+            child: Text(can ? '＋ احجز' : '—',
+                style: TextStyle(color: can ? const Color(0xFFB08A3A) : const Color(0xFFD6C8AE), fontSize: font * (can ? .82 : 1), fontWeight: can ? FontWeight.w600 : FontWeight.w400)),
+          ),
+        ),
+      );
+    }
+    final mine = s.isMe(id);
+    final full = s.nameOf(id);
+    final shown = short ? full.split(RegExp(r'\s+')).take(2).join(' ') : full;
+    return InkWell(
+      onTap: () {
+        if (mine && future) {
+          withdrawFlow(context, m, seat, onChange);
+        } else {
+          toast(context, '$full · ${seatLabel[seat]}');
+        }
+      },
+      child: Container(
+        height: rowH,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Container(
+          padding: mine ? const EdgeInsets.symmetric(horizontal: 6) : null,
+          decoration: mine ? BoxDecoration(color: C.goldSoft, borderRadius: BorderRadius.circular(6)) : null,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(shown,
+                maxLines: 1,
+                style: TextStyle(fontSize: font, fontWeight: mine ? FontWeight.w800 : FontWeight.w600, color: mine ? C.wine : C.ink, height: 1.2)),
+          ),
+        ),
+      ),
+    );
+  }
 }

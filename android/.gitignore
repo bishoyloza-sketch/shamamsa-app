@@ -13,3 +13,4 @@ key.properties
 **/*.keystore
 **/*.jks
 *.jks
+!app/release.jks

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'data/store.dart';
+import 'data/updater.dart';
 import 'screens/booking.dart';
 import 'screens/login.dart';
 import 'screens/others.dart';
@@ -71,6 +72,12 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   int tab = int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkForUpdate(context));
+  }
 
   @override
   Widget build(BuildContext context) {

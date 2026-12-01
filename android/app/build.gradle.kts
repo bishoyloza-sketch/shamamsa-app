@@ -1,8 +1,10 @@
 import java.util.Properties
 
+// مفتاح النشر: key.properties (لو موجود) وإلا المفتاح الثابت اللي جوه المشروع app/signing.properties
 val keyProps = Properties().apply {
     val f = rootProject.file("key.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    val fixed = rootProject.file("app/signing.properties")
+    if (f.exists()) f.inputStream().use { load(it) } else if (fixed.exists()) fixed.inputStream().use { load(it) }
 }
 
 plugins {

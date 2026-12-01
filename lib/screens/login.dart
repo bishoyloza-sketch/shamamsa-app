@@ -66,6 +66,7 @@ class _LoginScreenState extends State<LoginScreen> {
             child: TextField(
               controller: phone,
               keyboardType: TextInputType.phone,
+              inputFormatters: [WesternDigits()],
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: 1),
               decoration: const InputDecoration(prefixText: '🇪🇬 +20  ', hintText: '01xxxxxxxxx'),
               onSubmitted: (_) => s.submitPhone(phone.text),
@@ -103,8 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
           _title('أهلًا بيك'),
           Text('رقم ${s.phone}', style: const TextStyle(color: C.muted)),
           const SizedBox(height: 10),
-          TextField(controller: pw, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة السر'),
-              onSubmitted: (_) => s.submitPassword(pw.text)),
+          PinField(controller: pw, autofocus: true, label: 'كلمة السر (أرقام)', onSubmitted: (_) => s.submitPassword(pw.text)),
           _err(),
           const SizedBox(height: 16),
           FilledButton(onPressed: s.busy ? null : () => s.submitPassword(pw.text), child: Text(s.busy ? 'لحظة…' : 'دخول')),
@@ -118,7 +118,7 @@ class _LoginScreenState extends State<LoginScreen> {
           _title('اعمل كلمة سر'),
           Text('أهلًا يا ${s.me?.firstTwo ?? ''}. المرة الجاية هتدخل بالرقم وكلمة السر من غير رسالة.', style: const TextStyle(color: C.muted)),
           const SizedBox(height: 12),
-          TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة السر')),
+          PinField(controller: pw, label: 'كلمة السر (أرقام)'),
           _err(),
           const SizedBox(height: 16),
           FilledButton(onPressed: () => s.setPassword(pw.text), child: const Text('حفظ ودخول')),
@@ -167,7 +167,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               : services.isEmpty
                   ? 'اختار الخدمة اللي عايز تخدم فيها'
                   : pw.text.length < 6
-                      ? 'كلمة السر ٦ حروف أو أرقام على الأقل'
+                      ? 'كلمة السر ٦ أرقام على الأقل'
                       : null;
     });
     if (err == null) Store.i.register(name: name.text, birthYear: y!, services: services, password: pw.text);
@@ -186,7 +186,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 12),
             TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم بالكامل (ثلاثي على الأقل)')),
             const SizedBox(height: 12),
-            TextField(controller: year, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سنة الميلاد')),
+            TextField(controller: year, keyboardType: TextInputType.number, inputFormatters: [WesternDigits()], decoration: const InputDecoration(labelText: 'سنة الميلاد')),
             const SizedBox(height: 14),
             const Text('الخدمة اللي عايز تخدم فيها', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -198,7 +198,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     onTap: () => setState(() => services.contains(sv) ? services.remove(sv) : services.add(sv))),
             ]),
             const SizedBox(height: 14),
-            TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة سر للدخول بعد كده')),
+            PinField(controller: pw, label: 'كلمة سر للدخول بعد كده (أرقام بس)'),
             if ((err ?? Store.i.error) != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text((err ?? Store.i.error)!, style: const TextStyle(color: C.red))),
             const SizedBox(height: 18),
             FilledButton(onPressed: Store.i.busy ? null : submit, child: Text(Store.i.busy ? 'لحظة…' : 'إرسال للموافقة')),
