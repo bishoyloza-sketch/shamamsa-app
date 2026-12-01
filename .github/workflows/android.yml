@@ -45,3 +45,9 @@ jobs:
           cd /tmp/out && git init -q -b apk && git add shamamsa.apk shamamsa.aab
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "APK ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
+      - name: Publish download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk shamamsa.apk
+          gh release create "v${{ github.run_number }}" shamamsa.apk --repo "${{ github.repository }}" --title "نسخة ${{ github.run_number }}" --notes "تحميل تطبيق شمامسة مارجرجس الظاهر" --latest
