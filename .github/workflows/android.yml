@@ -6,7 +6,6 @@ on:
     paths:
       - 'android/**'
       - 'lib/shell.dart'
-      - 'lib/main.dart'
       - 'lib/data/updater.dart'
       - 'pubspec.yaml'
       - 'pubspec.lock'
