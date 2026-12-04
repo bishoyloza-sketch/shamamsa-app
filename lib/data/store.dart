@@ -192,7 +192,15 @@ class Store extends ChangeNotifier {
       dec.add(mass);
     }
     dec.sort((a, b) => a.id.compareTo(b.id));
-    months[liveMonth] = dec;
+    if (Uri.base.queryParameters.containsKey('slow')) {
+      // تجربة: الجدول بيوصل متأخر زي ما بيحصل مع السيرفر
+      Future.delayed(const Duration(seconds: 3), () {
+        months[liveMonth] = dec;
+        notifyListeners();
+      });
+    } else {
+      months[liveMonth] = dec;
+    }
 
     // حجوزات يناير التجريبية: كل شماس حاجز من ٢ لـ ٧ قداسات
     final rnd = Random(7);

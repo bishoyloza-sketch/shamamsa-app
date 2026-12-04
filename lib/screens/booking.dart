@@ -18,9 +18,25 @@ class _BookingScreenState extends State<BookingScreen> {
   late Set<String> picked = {...?s.myBooking()?.massIds};
   late Set<Service> services = {...(s.myBooking()?.services ?? s.me!.services)}..removeWhere((x) => !Rules.allowed(s.me!, x));
   late Map<String, Service> prefs = {...?s.myBooking()?.prefs};
+  bool _touched = false; // لحد ما الشماس يغيّر حاجة، الشاشة بتتبع الحجز المتسجل على السيرفر
+
+  void _syncFromSaved() {
+    if (_touched) return;
+    final b = s.myBooking();
+    picked = {...?b?.massIds};
+    prefs = {...?b?.prefs};
+    services = {...(b?.services ?? s.me!.services)}..removeWhere((x) => !Rules.allowed(s.me!, x));
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    _touched = true;
+    super.setState(fn);
+  }
 
   @override
   Widget build(BuildContext context) {
+    _syncFromSaved();
     final month = s.bookingMonth;
     final masses = massesOfMonth(month).where((m) => m.special == null).toList();
     final cap = fridaysIn(month);
@@ -223,24 +239,51 @@ class _BookingScreenState extends State<BookingScreen> {
                 if (m.twoMasses) TextSpan(text: m.n == 1 ? '  القداس الأول' : '  القداس الثاني', style: const TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 12)),
               ])),
             ),
+            if (on && opts.length > 1)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: GestureDetector(
+                  onTap: () => _pickPref(m, opts),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: prefs[m.id] == null ? Colors.white : C.wine,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: prefs[m.id] == null ? C.line : C.wine),
+                    ),
+                    child: Text(prefs[m.id] == null ? 'أي خدمة ▾' : '${serviceLabel[prefs[m.id]]} ▾',
+                        style: TextStyle(color: prefs[m.id] == null ? C.muted : Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
             Container(width: 7, height: 7, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
             const SizedBox(width: 5),
             Text(left >= 3 ? 'متاح' : left > 0 ? 'قرب يتملي' : 'محجوز كتير', style: TextStyle(color: dot, fontSize: 11.5, fontWeight: FontWeight.w700)),
           ]),
-          if (on && opts.length > 1) ...[
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: 32),
-              child: Wrap(spacing: 5, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                const Text('هنا:', style: TextStyle(color: C.muted, fontSize: 11.5)),
-                _chip('أي خدمة', prefs[m.id] == null, () => setState(() => prefs.remove(m.id))),
-                for (final sv in opts) _chip(serviceLabel[sv]!, prefs[m.id] == sv, () => setState(() => prefs[m.id] = sv)),
-              ]),
-            ),
-          ],
         ]),
       ),
     );
+  }
+
+  Future<void> _pickPref(Mass m, List<Service> opts) async {
+    final v = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: C.paper,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 4),
+            child: Text('عايز تخدم إيه في ${_short(m)}؟', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 16)),
+          ),
+          ListTile(title: const Text('أي خدمة (زي ما يتوزع)'), trailing: prefs[m.id] == null ? const Icon(Icons.check, color: C.wine) : null, onTap: () => Navigator.pop(c, 'any')),
+          for (final sv in opts)
+            ListTile(title: Text(serviceLabel[sv]!), trailing: prefs[m.id] == sv ? const Icon(Icons.check, color: C.wine) : null, onTap: () => Navigator.pop(c, sv.name)),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+    if (v == null) return;
+    setState(() => v == 'any' ? prefs.remove(m.id) : prefs[m.id] = Service.values.firstWhere((x) => x.name == v));
   }
 
   Widget _closed() {
