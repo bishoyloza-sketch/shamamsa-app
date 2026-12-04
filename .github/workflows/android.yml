@@ -2,6 +2,15 @@ name: Android APK
 on:
   push:
     branches: [main]
+    # الـ APK بيتبني بس لما الغلاف نفسه يتغير؛ باقي التعديلات بتوصل من السيرفر لوحدها
+    paths:
+      - 'android/**'
+      - 'lib/shell.dart'
+      - 'lib/main.dart'
+      - 'lib/data/updater.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/**'
   workflow_dispatch:
 permissions:
   contents: write

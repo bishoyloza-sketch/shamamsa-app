@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'data/store.dart';
 import 'data/updater.dart';
+import 'shell.dart';
 import 'screens/booking.dart';
 import 'screens/login.dart';
 import 'screens/others.dart';
@@ -11,7 +13,14 @@ import 'theme.dart';
 import 'models.dart';
 import 'widgets/common.dart';
 
-void main() => runApp(const App());
+void main() {
+  // على الأندرويد: البرنامج بيفتح نسخة الويب من السيرفر علشان التعديلات توصل لوحدها
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && !bool.fromEnvironment('NATIVE')) {
+    runApp(const ShellApp());
+  } else {
+    runApp(const App());
+  }
+}
 
 class App extends StatelessWidget {
   const App({super.key});

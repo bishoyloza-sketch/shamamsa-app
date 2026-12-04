@@ -25,7 +25,7 @@ class _T {
 }
 
 class _ScheduleScreenState extends State<ScheduleScreen> {
-  int zoom = 1; // 0 اليوم، 1 الأسبوع، 2 الشهر
+  int zoom = 0; // 0 اليوم، 1 الأسبوع، 2 الشهر
   late String month = Store.i.liveMonth;
   late DateTime week = weekStart(_firstDay());
   late DateTime day = _firstDay();
@@ -36,8 +36,9 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   List<String> get monthKeys => s.months.keys.toList()..sort();
 
   DateTime _firstDay() {
-    final t = Store.i.today;
-    final d = DateTime(t.year, t.month, t.day);
+    final t = DateTime.now();
+    var d = DateTime(t.year, t.month, t.day);
+    if (t.hour >= 17) d = d.add(const Duration(days: 1)); // من ٥ بالليل نعرض قداس بكرة
     final days = _allDays();
     if (days.isEmpty) return d;
     return days.firstWhere((x) => !x.isBefore(d), orElse: () => days.last);
@@ -57,6 +58,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   void dispose() {
     _dayPager?.dispose();
+    _weekPager?.dispose();
     super.dispose();
   }
 
@@ -96,7 +98,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           Expanded(
             child: GestureDetector(
               onTap: () => setState(() {
-                if (i == 1) week = weekStart(day);
+                if (i == 1) {
+                  week = weekStart(day);
+                  _weekPager?.dispose();
+                  _weekPager = null;
+                }
                 zoom = i;
               }),
               child: AnimatedContainer(
@@ -143,7 +149,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     if (days.isEmpty) return const Center(child: Text('الجدول لسه مانزلش', style: TextStyle(color: C.muted)));
     var idx = days.indexWhere((d) => ymd(d) == ymd(day));
     if (idx < 0) idx = 0;
-    _dayPager ??= PageController(initialPage: idx);
+    _dayPager ??= PageController(initialPage: idx, keepPage: false);
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
@@ -154,8 +160,10 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           trailing: _myButton(),
         ),
       ),
+      _dayBanner(days[idx]),
       Expanded(
         child: PageView.builder(
+          key: const ValueKey('dayPager'),
           controller: _dayPager,
           itemCount: days.length,
           onPageChanged: (i) => setState(() {
@@ -171,50 +179,92 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     ]);
   }
 
+  Widget _dayBanner(DateTime d) {
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final diff = DateTime(d.year, d.month, d.day).difference(today).inDays;
+    if (diff != 0 && diff != 1) return const SizedBox.shrink();
+    final t = diff == 0 ? '⛪ ده توزيع قداس النهاردة' : '🌙 ده توزيع وقرايات قداس بكرة';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
+      decoration: BoxDecoration(color: C.goldSoft, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2C98C))),
+      child: Text(t, textAlign: TextAlign.center, style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 13)),
+    );
+  }
+
   // ---------------- الأسبوع (صفحة واحدة) ----------------
+  List<DateTime> _allWeeks() {
+    final days = _allDays();
+    if (days.isEmpty) return [weekStart(day)];
+    final out = <DateTime>[];
+    for (var w = weekStart(days.first); !w.isAfter(days.last); w = DateTime(w.year, w.month, w.day + 7)) {
+      out.add(w);
+    }
+    return out;
+  }
+
+  PageController? _weekPager;
+
   Widget _weekView() {
-    final ms = <Mass>[for (var i = 0; i < 7; i++) ...s.massesOn(DateTime(week.year, week.month, week.day + i))];
-    final groups = <List<Mass>>[for (var i = 0; i < ms.length; i += 3) ms.sublist(i, i + 3 > ms.length ? ms.length : i + 3)];
+    final weeks = _allWeeks();
+    var idx = weeks.indexWhere((w) => ymd(w) == ymd(week));
+    if (idx < 0) idx = weeks.indexWhere((w) => w.isAfter(week));
+    if (idx < 0) idx = weeks.length - 1;
+    week = weeks[idx];
+    if (_weekPager == null || !_weekPager!.hasClients && _weekPager!.initialPage != idx) {
+      _weekPager?.dispose();
+      _weekPager = PageController(initialPage: idx, keepPage: false);
+    }
     final fri = week.add(const Duration(days: 6));
+    void go(int d) => _weekPager!.animateToPage(idx + d, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
     return Column(children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(6, 4, 6, 0),
         child: _navRow(
           title: _weekName(week),
           sub: '${ar(week.day)} ${monthNames[week.month - 1]} – ${ar(fri.day)} ${monthNames[fri.month - 1]}',
-          prev: () => setState(() {
-            week = week.subtract(const Duration(days: 7));
-            month = monthKeyOf(week.add(const Duration(days: 6)));
-          }),
-          next: () => setState(() {
-            week = week.add(const Duration(days: 7));
-            month = monthKeyOf(week.add(const Duration(days: 6)));
-          }),
+          prev: idx > 0 ? () => go(-1) : null,
+          next: idx < weeks.length - 1 ? () => go(1) : null,
           trailing: _myButton(),
         ),
       ),
       Expanded(
-        child: groups.isEmpty
-            ? const Center(child: Text('جدول الأسبوع ده لسه مانزلش', style: TextStyle(color: C.muted)))
-            : LayoutBuilder(builder: (c, box) {
-                // كل الأسبوع لازم يدخل في الشاشة: نحسب ارتفاع السطر من المساحة المتاحة
-                const headH = 34.0, gap = 8.0, bottom = 48.0;
-                final avail = box.maxHeight - bottom - groups.length * (headH + gap + 2);
-                final rowH = (avail / (groups.length * 7)).clamp(17.0, 30.0);
-                final font = (rowH * .55).clamp(10.0, 13.0);
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(10, 4, 10, bottom),
-                  child: Column(children: [
-                    for (final g in groups)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: gap),
-                        child: _Grid(masses: g, slots: 3, rowH: rowH, font: font, labelW: 66, showDay: true, headH: headH, short: true, onOpenDay: _openDay, onChange: () => setState(() {})),
-                      ),
-                  ]),
-                );
-              }),
+        child: PageView.builder(
+          key: const ValueKey('weekPager'),
+          controller: _weekPager,
+          itemCount: weeks.length,
+          onPageChanged: (i) => setState(() {
+            week = weeks[i];
+            month = monthKeyOf(weeks[i].add(const Duration(days: 6)));
+          }),
+          itemBuilder: (c, i) => _weekPage(weeks[i]),
+        ),
       ),
     ]);
+  }
+
+  Widget _weekPage(DateTime ws) {
+    final ms = <Mass>[for (var i = 0; i < 7; i++) ...s.massesOn(DateTime(ws.year, ws.month, ws.day + i))];
+    final groups = <List<Mass>>[for (var i = 0; i < ms.length; i += 3) ms.sublist(i, i + 3 > ms.length ? ms.length : i + 3)];
+    if (groups.isEmpty) return const Center(child: Text('جدول الأسبوع ده لسه مانزلش', style: TextStyle(color: C.muted)));
+    return LayoutBuilder(builder: (c, box) {
+      // كل الأسبوع لازم يدخل في الشاشة: نحسب ارتفاع السطر من المساحة المتاحة
+      const headH = 34.0, gap = 8.0, bottom = 48.0;
+      final avail = box.maxHeight - bottom - groups.length * (headH + gap + 2);
+      final rowH = (avail / (groups.length * 7)).clamp(17.0, 30.0);
+      final font = (rowH * .55).clamp(10.0, 13.0);
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(10, 4, 10, bottom),
+        child: Column(children: [
+          for (final g in groups)
+            Padding(
+              padding: const EdgeInsets.only(bottom: gap),
+              child: _Grid(masses: g, slots: 3, rowH: rowH, font: font, labelW: 66, showDay: true, headH: headH, short: true, onOpenDay: _openDay, onChange: () => setState(() {})),
+            ),
+        ]),
+      );
+    });
   }
 
   String _weekName(DateTime ws) {
@@ -569,19 +619,23 @@ class _Grid extends StatelessWidget {
         final open = m.openSeats;
         cells.add(Container(
           decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
-          child: Column(children: [for (final seat in [Seat.altar1, Seat.altar2, Seat.altar3]) _cell(context, m, seat, open.contains(seat))]),
+          child: Column(children: [for (final seat in [Seat.altar1, Seat.altar2, Seat.altar3]) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
         ));
         for (var i = 0; i < readings.length; i++) {
           cells.add(Container(
             decoration: BoxDecoration(border: Border(top: BorderSide(color: i == 0 ? _T.ruleStrong : _T.rule))),
-            child: _cell(context, m, readings[i], open.contains(readings[i])),
+            child: _cell(context, m, readings[i], open.contains(readings[i]) || m.seats[readings[i]] != null),
           ));
         }
+      }
+      Widget col = Column(children: cells);
+      if (m != null && onOpenDay != null) {
+        col = GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onOpenDay!(m.date), child: AbsorbPointer(child: col));
       }
       return Expanded(
         child: Container(
           decoration: const BoxDecoration(border: BorderDirectional(start: BorderSide(color: _T.rule))),
-          child: Column(children: cells),
+          child: col,
         ),
       );
     }
@@ -611,6 +665,18 @@ class _Grid extends StatelessWidget {
     if (!exists) {
       // مفيش المكان ده في القداس (زي إنجيل باكر في القداس التاني)
       final hatch = !isAltar(seat);
+      final adminEdit = s.me?.isAdmin == true && onOpenDay == null && seat == Seat.kath && m.special == null;
+      if (adminEdit) {
+        return InkWell(
+          onTap: () => adminSeatSheet(context, m, seat, onChange),
+          child: Container(
+            height: rowH,
+            color: const Color(0xFFF7F0E2),
+            alignment: Alignment.center,
+            child: Text('✎ اكتب القارئ', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .8, fontWeight: FontWeight.w600)),
+          ),
+        );
+      }
       return Container(
         height: rowH,
         decoration: hatch ? const BoxDecoration(color: Color(0xFFF7F0E2)) : null,

@@ -115,8 +115,10 @@ class Store extends ChangeNotifier {
     }
     m.seats[seat] = v;
     if (live) Live.i.setSeat(m, seat, v);
-    _note('admin', 'تعديل في الجدول',
-        '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]}: ${old == null ? '—' : nameOf(old)} ← ${v == null ? 'فاضي' : nameOf(v)}', NoteKind.info, DateTime.now());
+    // الإشعار بيروح بس للشماس اللي خدمته اتغيرت، مش للكل ولا للمسئول
+    final where = '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]}';
+    if (old != null && old != v && !old.startsWith('n:')) _note(old, 'خدمتك اتلغت', where, NoteKind.info, DateTime.now());
+    if (v != null && v != old && !v.startsWith('n:')) _note(v, 'اتضافلك خدمة ⭐', where, NoteKind.schedule, DateTime.now());
     notifyListeners();
   }
 
@@ -402,12 +404,10 @@ class Store extends ChangeNotifier {
 
   /// اعتذار: المكان بيفضى وبيروح إشعار للكل
   void withdraw(Mass m, Seat seat) {
-    final who = m.seats[seat];
     m.seats[seat] = null;
     if (live) Live.i.setSeat(m, seat, null);
     _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
         NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
-    _note('admin', 'اعتذار', '${nameOf(who)} اعتذر عن ${seatLabel[seat]} ${dayTitle(m.date)} (${m.title}).', NoteKind.info, DateTime.now());
     notifyListeners();
   }
 
@@ -425,7 +425,6 @@ class Store extends ChangeNotifier {
     for (final n in notes) {
       if (n.massId == m.id && n.seat == seat) n.read = true;
     }
-    _note('admin', 'المكان اتملى', '${me!.name} أخد ${seatLabel[seat]} ${dayTitle(m.date)} (${m.title}).', NoteKind.info, DateTime.now());
     notifyListeners();
   }
 
