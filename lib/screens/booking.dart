@@ -5,6 +5,7 @@ import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'schedule.dart' show withdrawFlow;
 
 class BookingScreen extends StatefulWidget {
   final VoidCallback onBell;
@@ -18,6 +19,91 @@ class _BookingScreenState extends State<BookingScreen> {
   late Set<String> picked = {...?s.myBooking()?.massIds};
   late Set<Service> services = {...(s.myBooking()?.services ?? s.me!.services)}..removeWhere((x) => !Rules.allowed(s.me!, x));
   late Map<String, Service> prefs = {...?s.myBooking()?.prefs};
+  late int tab = s.bookingOpen ? 1 : 0; // 0 خدمتي الحالية، 1 حجز الشهر الجديد
+
+  Widget _tabs() {
+    final labels = ['⭐ خدمتي في ${monthNames[monthStart(s.liveMonth).month - 1]}', '✍️ حجز ${monthNames[monthStart(s.bookingMonth).month - 1]}'];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: const Color(0xFFFFFAF0), borderRadius: BorderRadius.circular(14), border: Border.all(color: C.line)),
+      child: Row(children: [
+        for (var i = 0; i < 2; i++)
+          Expanded(
+            child: GestureDetector(
+              onTap: () => super.setState(() => tab = i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: tab == i ? C.wine : Colors.transparent, borderRadius: BorderRadius.circular(11)),
+                child: Text(labels[i], style: TextStyle(color: tab == i ? Colors.white : C.ink, fontWeight: FontWeight.w800, fontSize: 13.5)),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  /// خدمتي في الشهر الحالي بالترتيب، وأقدر أعتذر عن أي خدمة جاية
+  Widget _current() {
+    final mine = s.myServices().where((x) => monthKeyOf(x.$1.date) == s.liveMonth).toList()..sort((a, b) => a.$1.date.compareTo(b.$1.date));
+    if (mine.isEmpty) {
+      return const Center(child: Text('مفيش خدمة باسمك في جدول الشهر ده', style: TextStyle(color: C.muted, fontSize: 15)));
+    }
+    return ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 20), children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+        child: Text('عندك ${ar(mine.length)} خدمة في ${monthTitle(s.liveMonth)}', style: const TextStyle(color: C.muted, fontSize: 13)),
+      ),
+      Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: C.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: C.line)),
+        child: Column(children: [
+          for (var i = 0; i < mine.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: Color(0xFFF0E6D2)),
+            _serviceRow(mine[i].$1, mine[i].$2),
+          ],
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _serviceRow(Mass m, Seat seat) {
+    final past = m.date.isBefore(s.today);
+    return Opacity(
+      opacity: past ? .5 : 1,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+        child: Row(children: [
+          Container(
+            width: 44,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(color: C.goldSoft, borderRadius: BorderRadius.circular(8)),
+            child: Column(children: [
+              Text(ar(m.date.day), style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 17, height: 1.1)),
+              Text(dayNames[m.date.weekday]!, style: const TextStyle(color: C.wineDark, fontSize: 10.5)),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(seatLabel[seat]!, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              Text(m.title, style: const TextStyle(color: C.muted, fontSize: 12.5)),
+            ]),
+          ),
+          if (past)
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('✓ عدّت', style: TextStyle(color: C.muted, fontSize: 12)))
+          else
+            TextButton.icon(
+              onPressed: () => withdrawFlow(context, m, seat, () => super.setState(() {})),
+              icon: const Icon(Icons.close, size: 16, color: C.red),
+              label: const Text('اعتذار', style: TextStyle(color: C.red, fontSize: 12.5)),
+            ),
+        ]),
+      ),
+    );
+  }
   bool _touched = false; // لحد ما الشماس يغيّر حاجة، الشاشة بتتبع الحجز المتسجل على السيرفر
 
   void _syncFromSaved() {
@@ -51,7 +137,12 @@ class _BookingScreenState extends State<BookingScreen> {
         subtitle: s.bookingOpen ? 'حجز شهر ${monthTitle(month)} مفتوح لحد ${ar(s.bookingCloses.day)} ${monthNames[s.bookingCloses.month - 1]}' : 'الحجز مقفول دلوقتي',
         onBell: widget.onBell,
       ),
-      body: !s.bookingOpen
+      body: Column(children: [
+        _tabs(),
+        Expanded(
+          child: tab == 0
+              ? _current()
+              : !s.bookingOpen
           ? _closed()
           : Stack(children: [
               ListView(padding: const EdgeInsets.fromLTRB(12, 10, 12, 90), children: [
@@ -88,7 +179,23 @@ class _BookingScreenState extends State<BookingScreen> {
                     ]),
                   ]),
                 ),
-                if (saved != null && !changed) ...[const SizedBox(height: 10), _mine(saved)],
+                if (saved != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final ok = await confirm(context, 'تشيل طلب الحجز كله؟', 'تقدر تحجز تاني طول ما الحجز مفتوح.', yes: 'أيوه، شيله');
+                        if (!ok) return;
+                        setState(() {
+                          picked.clear();
+                          prefs.clear();
+                        });
+                        _save();
+                      },
+                      icon: const Icon(Icons.delete_outline, size: 18, color: C.red),
+                      label: const Text('شيل طلب الحجز كله', style: TextStyle(color: C.red, fontSize: 13)),
+                    ),
+                  ),
                 for (final w in _weeks(masses)) ...[const SizedBox(height: 10), _weekCard(w.$1, w.$2)],
               ]),
               Positioned(
@@ -106,6 +213,8 @@ class _BookingScreenState extends State<BookingScreen> {
                 ),
               ),
             ]),
+        ),
+      ]),
     );
   }
 
@@ -128,47 +237,6 @@ class _BookingScreenState extends State<BookingScreen> {
           child: Text(t, style: TextStyle(color: on ? Colors.white : C.ink, fontWeight: FontWeight.w700, fontSize: big ? 13 : 11.5)),
         ),
       );
-
-  /// حجوزاتي: بعد ما الحجز يتسجل، أشوفه وأشيل منه بسهولة
-  Widget _mine(Booking b) {
-    final ms = massesOfMonth(b.month).where((m) => b.massIds.contains(m.id)).toList();
-    return PaperCard(
-      color: const Color(0xFFFFF7EC),
-      border: C.gold,
-      padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('⭐ حجوزاتي في ${monthTitle(b.month)} (${ar(ms.length)})', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 14.5)),
-        const SizedBox(height: 4),
-        for (final m in ms)
-          SizedBox(
-            height: 32,
-            child: Row(children: [
-              Expanded(
-                child: Text.rich(TextSpan(children: [
-                  TextSpan(text: _short(m), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                  if (b.prefs[m.id] != null) TextSpan(text: '  · ${serviceLabel[b.prefs[m.id]]}', style: const TextStyle(color: C.gold, fontSize: 12, fontWeight: FontWeight.w700)),
-                ])),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'شيل',
-                icon: const Icon(Icons.close, size: 18, color: C.muted),
-                onPressed: () async {
-                  final ok = await confirm(context, 'تشيل الحجز ده؟', _short(m), yes: 'أيوه، شيله');
-                  if (!ok) return;
-                  setState(() {
-                    picked.remove(m.id);
-                    prefs.remove(m.id);
-                  });
-                  _save();
-                },
-              ),
-            ]),
-          ),
-        const Text('تقدر تزوّد أو تشيل أو تعدّل من الجدول تحت لحد ما الحجز يتقفل.', style: TextStyle(color: C.muted, fontSize: 11.5)),
-      ]),
-    );
-  }
 
   List<(String, List<Mass>)> _weeks(List<Mass> masses) {
     final out = <(String, List<Mass>)>[];
