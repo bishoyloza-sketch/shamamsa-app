@@ -36,8 +36,8 @@ jobs:
             echo "$KS" | base64 -d > android/app/upload.jks
             printf 'storeFile=upload.jks\nstorePassword=%s\nkeyAlias=upload\nkeyPassword=%s\n' "$KP" "$KP" > android/key.properties
           fi
-      - run: flutter build apk --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
-      - run: flutter build appbundle --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
+      - run: flutter build apk --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} --dart-define=ONESIGNAL_APP_ID=${{ vars.ONESIGNAL_APP_ID }}
+      - run: flutter build appbundle --release --build-number ${{ github.run_number }} --build-name 1.0.${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }} --dart-define=ONESIGNAL_APP_ID=${{ vars.ONESIGNAL_APP_ID }}
       - uses: actions/upload-artifact@v4
         with:
           name: shamamsa-aab
@@ -47,6 +47,7 @@ jobs:
           name: shamamsa-apk
           path: build/app/outputs/flutter-apk/app-release.apk
       - name: Publish APK to apk branch
+        if: github.ref == 'refs/heads/main'
         run: |
           mkdir /tmp/out && cp build/app/outputs/flutter-apk/app-release.apk /tmp/out/shamamsa.apk
           cp build/app/outputs/bundle/release/app-release.aab /tmp/out/shamamsa.aab
@@ -54,6 +55,7 @@ jobs:
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "APK ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
       - name: Publish download release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

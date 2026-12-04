@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -13,6 +16,12 @@ import 'widgets/common.dart';
 /// كده أي تعديل في الشاشات أو الشغل بيوصل الموبايلات لوحده أول ما ينزل على السيرفر،
 /// والـ APK بيتغير بس لو اتغيرت حاجة في الغلاف نفسه (الأيقونة، الاسم، الصلاحيات).
 const appUrl = 'https://shamamsa-zaher.web.app/';
+
+/// إشعارات الموبايل (OneSignal). السيرفر بيبعت لكل شماس بالـ uid بتاعه.
+const oneSignalAppId = String.fromEnvironment('ONESIGNAL_APP_ID', defaultValue: '__ONESIGNAL_APP_ID__');
+
+/// بيقرا uid اللي داخل دلوقتي من تخزين Firebase جوه الصفحة ويبعته للغلاف
+const _readUidJs = r'''(function(){try{var r=indexedDB.open('firebaseLocalStorageDb');r.onsuccess=function(){try{var g=r.result.transaction('firebaseLocalStorage','readonly').objectStore('firebaseLocalStorage').getAll();g.onsuccess=function(){var u='';(g.result||[]).forEach(function(x){if(x&&x.value&&x.value.uid)u=x.value.uid;});PushBridge.postMessage(u);};}catch(e){PushBridge.postMessage('');}};}catch(e){}})();''';
 
 class ShellApp extends StatelessWidget {
   const ShellApp({super.key});
@@ -35,15 +44,51 @@ class _ShellState extends State<_Shell> {
   late final WebViewController _c;
   bool _loading = true;
   bool _error = false;
+  Timer? _uidTimer;
+  String? _pushUid;
+
+  void _initPush() {
+    if (oneSignalAppId.startsWith('__')) return;
+    try {
+      OneSignal.initialize(oneSignalAppId);
+      OneSignal.Notifications.requestPermission(true);
+    } catch (_) {}
+  }
+
+  /// الصفحة بتقول مين داخل، فنربط الموبايل بيه علشان الإشعارات توصله هو
+  void _onUid(String uid) {
+    if (oneSignalAppId.startsWith('__') || uid == _pushUid) return;
+    _pushUid = uid;
+    try {
+      if (uid.isEmpty) {
+        OneSignal.logout();
+      } else {
+        OneSignal.login(uid);
+      }
+    } catch (_) {}
+  }
+
+  void _checkUid() => _c.runJavaScript(_readUidJs).catchError((_) {});
+
+  @override
+  void dispose() {
+    _uidTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    _initPush();
     _c = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel('PushBridge', onMessageReceived: (m) => _onUid(m.message.trim()))
       ..setBackgroundColor(C.paper)
       ..setNavigationDelegate(NavigationDelegate(
-        onPageFinished: (_) => mounted ? setState(() => _loading = false) : null,
+        onPageFinished: (_) {
+          if (mounted) setState(() => _loading = false);
+          _checkUid();
+        },
         onWebResourceError: (e) {
           if (e.isForMainFrame ?? true) setState(() => _error = true);
         },
@@ -64,6 +109,7 @@ class _ShellState extends State<_Shell> {
         onShowPrompt: (req) async => GeolocationPermissionsResponse(allow: await _locationOk(), retain: true),
       );
     }
+    _uidTimer = Timer.periodic(const Duration(seconds: 20), (_) => _checkUid());
     WidgetsBinding.instance.addPostFrameCallback((_) => checkForUpdate(context));
   }
 
