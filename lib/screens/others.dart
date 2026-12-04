@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/rules.dart';
 
@@ -82,6 +83,8 @@ class _NotesScreenState extends State<NotesScreen> {
     );
   }
 }
+
+const formLink = 'https://docs.google.com/forms/d/e/1FAIpQLSeCx-RMzcGXv-aoshja6W5cInKEJ2CpZkjGorRoAepPVNxjPg/viewform';
 
 // ---------------- حسابي ----------------
 class AccountScreen extends StatefulWidget {
@@ -328,6 +331,25 @@ class _AdminScreenState extends State<AdminScreen> {
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RosterScreen())),
           icon: const Icon(Icons.groups_outlined),
           label: const Text('📋 كشف الشمامسة والحضور'),
+        ),
+        const SizedBox(height: 6),
+        PaperCard(
+          padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+          child: Row(children: [
+            const Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('🔗 لينك الحجز من غير البرنامج', style: TextStyle(fontWeight: FontWeight.w800)),
+                Text('للي مش بيستخدم البرنامج. الحجزين بيتجمعوا في نفس الجدول.', style: TextStyle(color: C.muted, fontSize: 12)),
+              ]),
+            ),
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(const ClipboardData(text: formLink));
+                toast(context, 'اتنسخ اللينك ✓ ابعته في الواتساب');
+              },
+              child: const Text('انسخ'),
+            ),
+          ]),
         ),
         const SizedBox(height: 6),
         // طلبات التسجيل
