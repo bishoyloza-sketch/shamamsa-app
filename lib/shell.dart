@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import 'data/updater.dart';
 import 'theme.dart';
@@ -31,21 +32,50 @@ class _Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<_Shell> {
-  InAppWebViewController? _c;
+  late final WebViewController _c;
   bool _loading = true;
   bool _error = false;
 
   @override
   void initState() {
     super.initState();
+    _c = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(C.paper)
+      ..setNavigationDelegate(NavigationDelegate(
+        onPageFinished: (_) => mounted ? setState(() => _loading = false) : null,
+        onWebResourceError: (e) {
+          if (e.isForMainFrame ?? true) setState(() => _error = true);
+        },
+        onNavigationRequest: (r) {
+          final u = Uri.tryParse(r.url);
+          if (u != null && u.scheme.startsWith('http') && !u.host.endsWith('shamamsa-zaher.web.app') && !u.host.endsWith('firebaseapp.com')) {
+            launchUrl(u, mode: LaunchMode.externalApplication);
+            return NavigationDecision.prevent;
+          }
+          return NavigationDecision.navigate;
+        },
+      ))
+      ..loadRequest(Uri.parse(appUrl));
+    final p = _c.platform;
+    if (p is AndroidWebViewController) {
+      p.setGeolocationEnabled(true);
+      p.setGeolocationPermissionsPromptCallbacks(
+        onShowPrompt: (req) async => GeolocationPermissionsResponse(allow: await _locationOk(), retain: true),
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => checkForUpdate(context));
   }
 
   Future<bool> _locationOk() async {
-    if (!await Geolocator.isLocationServiceEnabled()) return false;
-    var p = await Geolocator.checkPermission();
-    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
-    return p == LocationPermission.always || p == LocationPermission.whileInUse;
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return false;
+      var p = await Geolocator.checkPermission();
+      if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+      return p == LocationPermission.always || p == LocationPermission.whileInUse;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -54,8 +84,8 @@ class _ShellState extends State<_Shell> {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        if (_c != null && await _c!.canGoBack()) {
-          _c!.goBack();
+        if (await _c.canGoBack()) {
+          _c.goBack();
         } else {
           SystemNavigator.pop();
         }
@@ -64,36 +94,7 @@ class _ShellState extends State<_Shell> {
         backgroundColor: C.paper,
         body: SafeArea(
           child: Stack(children: [
-            InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(appUrl)),
-              initialSettings: InAppWebViewSettings(
-                javaScriptEnabled: true,
-                domStorageEnabled: true,
-                databaseEnabled: true,
-                geolocationEnabled: true,
-                cacheMode: CacheMode.LOAD_DEFAULT,
-                supportZoom: false,
-                useShouldOverrideUrlLoading: true,
-                transparentBackground: true,
-              ),
-              onWebViewCreated: (c) => _c = c,
-              onLoadStop: (c, u) => setState(() => _loading = false),
-              onReceivedError: (c, req, err) {
-                if (req.isForMainFrame ?? true) setState(() => _error = true);
-              },
-              onGeolocationPermissionsShowPrompt: (c, origin) async {
-                final ok = await _locationOk();
-                return GeolocationPermissionShowPromptResponse(origin: origin, allow: ok, retain: true);
-              },
-              shouldOverrideUrlLoading: (c, nav) async {
-                final u = nav.request.url;
-                if (u != null && u.host.isNotEmpty && !u.host.endsWith('shamamsa-zaher.web.app') && !u.host.endsWith('firebaseapp.com')) {
-                  launchUrl(u, mode: LaunchMode.externalApplication);
-                  return NavigationActionPolicy.CANCEL;
-                }
-                return NavigationActionPolicy.ALLOW;
-              },
-            ),
+            WebViewWidget(controller: _c),
             if (_loading && !_error) Container(color: C.paper, alignment: Alignment.center, child: const Logo(size: 120)),
             if (_error)
               Container(
@@ -113,7 +114,7 @@ class _ShellState extends State<_Shell> {
                         _error = false;
                         _loading = true;
                       });
-                      _c?.loadUrl(urlRequest: URLRequest(url: WebUri(appUrl)));
+                      _c.loadRequest(Uri.parse(appUrl));
                     },
                     child: const Text('حاول تاني'),
                   ),
