@@ -48,7 +48,7 @@ class _ShellState extends State<_Shell> {
   String? _pushUid;
 
   void _initPush() {
-    if (oneSignalAppId.startsWith('__')) return;
+    if (oneSignalAppId.isEmpty || oneSignalAppId.startsWith('__')) return;
     try {
       OneSignal.initialize(oneSignalAppId);
       OneSignal.Notifications.requestPermission(true);
@@ -57,7 +57,7 @@ class _ShellState extends State<_Shell> {
 
   /// الصفحة بتقول مين داخل، فنربط الموبايل بيه علشان الإشعارات توصله هو
   void _onUid(String uid) {
-    if (oneSignalAppId.startsWith('__') || uid == _pushUid) return;
+    if (oneSignalAppId.isEmpty || oneSignalAppId.startsWith('__') || uid == _pushUid) return;
     _pushUid = uid;
     try {
       if (uid.isEmpty) {
