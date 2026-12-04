@@ -68,6 +68,24 @@ class Store extends ChangeNotifier {
   // ---------------- الحضور بالـ GPS ----------------
   double? churchLat, churchLng;
   double churchRadius = 150; // متر
+  String? todayNote; // رسالة المسئول لليوم (حدث مهم)
+  String? todayNoteDate; // yyyy-mm-dd
+  final Map<String, List<String>> synax = {}; // "3-25" -> تذكارات اليوم
+
+  Future<List<String>> synaxOf(String key) async {
+    if (synax.containsKey(key)) return synax[key]!;
+    final v = live ? await Live.i.loadSynax(key) : <String>[];
+    synax[key] = v;
+    return v;
+  }
+
+  void setTodayNote(String text) {
+    final t = DateTime.now();
+    todayNote = text.trim();
+    todayNoteDate = ymd(DateTime(t.year, t.month, t.day));
+    if (live) Live.i.setConfig({'todayNote': todayNote, 'todayNoteDate': todayNoteDate});
+    notifyListeners();
+  }
   /// massId → (اسم الشماس → وقت الحضور)
   final Map<String, Map<String, DateTime>> attendance = {};
   final Set<String> _attendedLocal = {};
@@ -348,6 +366,51 @@ class Store extends ChangeNotifier {
 
   List<Deacon> get family => deacons.values.where((d) => d.familyOf == (me?.familyOf ?? meId) || d.id == (me?.familyOf ?? meId)).toList();
 
+  /// الشماس يعدّل بياناته
+  void updateMe({String? name, int? birthYear, String? address, Set<Service>? services}) {
+    final d = me!;
+    final data = <String, Object?>{};
+    if (name != null && name.trim().isNotEmpty) data['name'] = d.name = name.trim();
+    if (birthYear != null) data['birthYear'] = d.birthYear = birthYear;
+    if (address != null) data['address'] = d.address = address.trim();
+    if (services != null && services.isNotEmpty) {
+      d.services = services;
+      data['services'] = services.map((e) => e.name).toList();
+    }
+    if (live && data.isNotEmpty) Live.i.setUser(d.id, data);
+    notifyListeners();
+  }
+
+  /// تغيير رقم الموبايل بيروح طلب للمسئول (لأن الرقم هو اللي بيدخل بيه)
+  void requestPhoneChange(String phone) =>
+      _note('admin', 'طلب تغيير رقم موبايل', '${me!.name}: الرقم الجديد $phone (القديم ${me!.phone})', NoteKind.approval, DateTime.now());
+
+  void removeFamily(String id) {
+    deacons.remove(id);
+    if (live) Live.i.deleteUser(id);
+    notifyListeners();
+  }
+
+  /// إحصائية شهر: (مذبح، قرايات، إنجيل باكر) من الجدول
+  (int, int, int) statsOf(String month, [String? id]) {
+    var a = 0, r = 0, b = 0;
+    for (final m in months[month] ?? const <Mass>[]) {
+      for (final e in m.seats.entries) {
+        if (e.value == null || e.value != (id ?? meId)) continue;
+        if (isAltar(e.key)) {
+          a++;
+        } else if (e.key == Seat.bakr) {
+          b++;
+        } else {
+          r++;
+        }
+      }
+    }
+    return (a, r, b);
+  }
+
+  Future<int> myAttendance(String month) async => live ? Live.i.myAttendanceCount(month) : 0;
+
   void switchTo(String id) {
     meId = id;
     step = deacons[id]!.status == Status.approved ? AuthStep.home : AuthStep.pending;
@@ -434,13 +497,14 @@ class Store extends ChangeNotifier {
 
   int bookersOf(String massId) => (bookings[bookingMonth] ?? {}).values.where((b) => b.massIds.contains(massId)).length;
 
-  void saveBooking(Set<String> massIds, Set<Service> services) {
-    if (live) Live.i.saveBooking(meId!, massIds, services);
+  void saveBooking(Set<String> massIds, Set<Service> services, [Map<String, Service> prefs = const {}]) {
+    final pf = {for (final e in prefs.entries) if (massIds.contains(e.key)) e.key: e.value};
+    if (live) Live.i.saveBooking(meId!, massIds, services, pf);
     final bk = bookings.putIfAbsent(bookingMonth, () => {});
     if (massIds.isEmpty) {
       bk.remove(meId);
     } else {
-      bk[meId!] = Booking(deaconId: meId!, month: bookingMonth, massIds: massIds, services: services, updatedAt: DateTime.now());
+      bk[meId!] = Booking(deaconId: meId!, month: bookingMonth, massIds: massIds, services: services, prefs: pf, updatedAt: DateTime.now());
     }
     notifyListeners();
   }

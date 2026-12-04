@@ -80,6 +80,8 @@ class Scheduler {
       final b = bookings[id]!;
       final wants = b.services.isEmpty ? d.services : b.services;
       if (!wants.contains(s)) return false;
+      final p = b.prefs[m.id];
+      if (p != null && p != s) return false; // اختار خدمة معينة في القداس ده
       if (!Rules.allowed(d, s)) return false;
       if ((total[id] ?? 0) >= cap) return false;
       final w = weekNo(m.date);

@@ -39,6 +39,7 @@ class Deacon {
   Role role;
   Status status;
   String? familyOf; // حساب الأب أو ولي الأمر لو ده حساب عائلي
+  String? address;
   DateTime createdAt;
 
   Deacon({
@@ -50,6 +51,7 @@ class Deacon {
     this.role = Role.deacon,
     this.status = Status.approved,
     this.familyOf,
+    this.address,
     DateTime? createdAt,
   })  : services = services ?? {Service.altar, Service.bakr, Service.read},
         createdAt = createdAt ?? DateTime(2026, 10, 1);
@@ -88,8 +90,10 @@ class Booking {
   final String month;
   Set<String> massIds;
   Set<Service> services;
+  Map<String, Service> prefs; // تفضيل لقداس معين: massId -> الخدمة
   DateTime updatedAt;
-  Booking({required this.deaconId, required this.month, required this.massIds, required this.services, required this.updatedAt});
+  Booking({required this.deaconId, required this.month, required this.massIds, required this.services, required this.updatedAt, Map<String, Service>? prefs})
+      : prefs = prefs ?? {};
 }
 
 enum NoteKind { info, reminder, openSlot, schedule, approval, message }

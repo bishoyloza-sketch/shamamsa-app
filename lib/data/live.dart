@@ -268,6 +268,8 @@ class Live {
       s.liveMonth = c['liveMonth'] as String? ?? monthKeyOf(now);
       s.bookingMonth = c['bookingMonth'] as String? ?? nextMonthKey(monthKeyOf(now));
       s.bookingOpen = c['bookingOpen'] as bool? ?? true;
+      s.todayNote = c['todayNote'] as String?;
+      s.todayNoteDate = c['todayNoteDate'] as String?;
       final ch = c['church'] as Map<String, dynamic>?;
       s.churchLat = (ch?['lat'] as num?)?.toDouble();
       s.churchLng = (ch?['lng'] as num?)?.toDouble();
@@ -322,6 +324,10 @@ class Live {
           month: x['month'] as String,
           massIds: {...(x['massIds'] as List).cast<String>()},
           services: _services(x['services']),
+          prefs: {
+            for (final e in ((x['prefs'] as Map?) ?? const {}).entries)
+              for (final sv in Service.values.where((v) => v.name == e.value)) e.key as String: sv
+          },
           updatedAt: (x['updatedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
         );
       }
@@ -347,7 +353,7 @@ class Live {
 
   // ---------------- الكتابة ----------------
 
-  Future<void> saveBooking(String deaconId, Set<String> massIds, Set<Service> services) async {
+  Future<void> saveBooking(String deaconId, Set<String> massIds, Set<Service> services, [Map<String, Service> prefs = const {}]) async {
     final ref = _db.doc('bookings/${s.bookingMonth}_$deaconId');
     if (massIds.isEmpty) {
       await ref.delete();
@@ -358,6 +364,7 @@ class Live {
         'month': s.bookingMonth,
         'massIds': massIds.toList()..sort(),
         'services': services.map((e) => e.name).toList(),
+        'prefs': {for (final e in prefs.entries) e.key: e.value.name},
         'updatedAt': FieldValue.serverTimestamp(),
       });
     }
@@ -426,6 +433,27 @@ class Live {
     });
   }
 
+  Future<List<String>> loadSynax(String key) async {
+    try {
+      final d = await _db.doc('synaxarium/$key').get();
+      return ((d.data()?['items'] as List?) ?? const []).cast<String>();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> deleteUser(String id) => _db.doc('users/$id').delete();
+
+  /// عدد القداسات اللي اتسجل حضوري فيها بالـ GPS في شهر
+  Future<int> myAttendanceCount(String month) async {
+    try {
+      final q = await _db.collection('attendance').where('uid', isEqualTo: _uid).where('month', isEqualTo: month).get();
+      return q.docs.length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   Future<void> setUser(String id, Map<String, Object?> data) => _db.doc('users/$id').update(data);
 
   Future<void> setConfig(Map<String, Object?> data) => _db.doc('config/app').set(data, SetOptions(merge: true));
@@ -462,6 +490,7 @@ class Live {
         role: Role.values.firstWhere((e) => e.name == x['role'], orElse: () => Role.deacon),
         status: Status.values.firstWhere((e) => e.name == x['status'], orElse: () => Status.pending),
         familyOf: x['familyOf'] as String?,
+        address: x['address'] as String?,
         createdAt: (x['createdAt'] as Timestamp?)?.toDate(),
       );
 

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import '../data/rules.dart';
 
 import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'roster.dart';
 import 'schedule.dart';
 
 // ---------------- الإشعارات ----------------
@@ -81,29 +84,105 @@ class _NotesScreenState extends State<NotesScreen> {
 }
 
 // ---------------- حسابي ----------------
-class AccountScreen extends StatelessWidget {
+class AccountScreen extends StatefulWidget {
   final VoidCallback onBell;
   const AccountScreen({super.key, required this.onBell});
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  Store get s => Store.i;
+  int? attended;
+  bool? gpsOn;
+  late final String prev = () {
+    final t = DateTime.now();
+    final p = DateTime(t.year, t.month - 1, 1);
+    return '${p.year}-${p.month.toString().padLeft(2, '0')}';
+  }();
+
+  @override
+  void initState() {
+    super.initState();
+    s.myAttendance(prev).then((n) => mounted ? setState(() => attended = n) : null);
+    _checkGps();
+  }
+
+  Future<void> _checkGps() async {
+    try {
+      final p = await Geolocator.checkPermission();
+      if (mounted) setState(() => gpsOn = p == LocationPermission.always || p == LocationPermission.whileInUse);
+    } catch (_) {
+      if (mounted) setState(() => gpsOn = false);
+    }
+  }
+
+  Widget _stat(String n, String label, Color c) => Expanded(
+        child: Column(children: [
+          Text(n, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 24, height: 1.1)),
+          Text(label, style: const TextStyle(color: C.muted, fontSize: 12)),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final s = Store.i;
     final d = s.me!;
     final fam = s.family.where((x) => x.id != d.id).toList();
+    final (altar, read, bakr) = s.statsOf(prev);
+    final pm = DateTime.parse('$prev-01');
     return Scaffold(
-      appBar: WineHeader(title: 'حسابي', onBell: onBell),
-      body: ListView(padding: const EdgeInsets.all(14), children: [
+      appBar: WineHeader(title: 'حسابي', onBell: widget.onBell),
+      body: ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 24), children: [
         PaperCard(
           child: Column(children: [
-            const Logo(size: 70),
-            const SizedBox(height: 8),
-            Text(d.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: C.wine)),
+            const Logo(size: 64),
+            const SizedBox(height: 6),
+            Text(d.name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: C.wine)),
             Text('${d.phone} · مواليد ${ar(d.birthYear ?? '—')}', style: const TextStyle(color: C.muted)),
+            if ((d.address ?? '').isNotEmpty) Text('📍 ${d.address}', textAlign: TextAlign.center, style: const TextStyle(color: C.muted, fontSize: 13)),
             const SizedBox(height: 8),
-            Wrap(spacing: 6, children: [
+            Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: [
               if (d.isAdmin) const Pill('مسئول', bg: C.wine, fg: Colors.white) else if (d.isSupervisor) const Pill('مشرف'),
               for (final sv in d.services) Pill(serviceLabel[sv]!, bg: C.cream),
             ]),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(40)),
+              onPressed: () => _edit(context),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('عدّل بياناتي'),
+            ),
+          ]),
+        ),
+        SectionTitle('خدمتي في شهر ${monthNames[pm.month - 1]}', icon: '📊'),
+        PaperCard(
+          child: Column(children: [
+            Row(children: [
+              _stat(attended == null ? '…' : ar(attended!), 'حضرت قداس', C.green),
+              _stat(ar(altar), 'مذبح', C.wine),
+              _stat(ar(read), 'قرايات', C.gold),
+              if (bakr > 0) _stat(ar(bakr), 'إنجيل باكر', C.wineDark),
+            ]),
+            if (gpsOn == false) ...[
+              const SizedBox(height: 10),
+              const Text('الحضور بيتسجل لوحده بالـ GPS لما تكون في الكنيسة وقت القداس. الـ GPS مقفول عندك.',
+                  textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(40)),
+                onPressed: () async {
+                  try {
+                    await Geolocator.requestPermission();
+                  } catch (_) {}
+                  _checkGps();
+                },
+                icon: const Icon(Icons.my_location, size: 18),
+                label: const Text('فعّل الـ GPS لتسجيل حضورك'),
+              ),
+            ] else if (gpsOn == true) ...[
+              const SizedBox(height: 8),
+              const Text('✓ الـ GPS شغال، وحضورك بيتسجل لوحده', style: TextStyle(color: C.green, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ],
           ]),
         ),
         const SectionTitle('العائلة على نفس الموبايل', icon: '👨‍👦'),
@@ -111,17 +190,82 @@ class AccountScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: PaperCard(
+              padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
               onTap: f.status == Status.approved ? () => s.switchTo(f.id) : null,
               child: Row(children: [
                 Expanded(child: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w700))),
-                f.status == Status.approved ? const Text('ادخل بصفته ←', style: TextStyle(color: C.wine)) : const Pill('مستني الموافقة'),
+                f.status == Status.approved ? const Text('ادخل بصفته ←', style: TextStyle(color: C.wine, fontSize: 13)) : const Pill('مستني الموافقة'),
+                if (f.familyOf == d.id)
+                  IconButton(
+                    tooltip: 'شيله',
+                    icon: const Icon(Icons.close, size: 18, color: C.muted),
+                    onPressed: () async {
+                      final ok = await confirm(context, 'تشيل ${f.firstTwo} من العيلة؟', 'حسابه هيتمسح من البرنامج.', yes: 'أيوه، شيله');
+                      if (!ok) return;
+                      s.removeFamily(f.id);
+                      setState(() {});
+                    },
+                  ),
               ]),
             ),
           ),
         OutlinedButton.icon(onPressed: () => _addFamily(context), icon: const Icon(Icons.person_add_alt), label: const Text('ضيف ابن أو أخ شماس')),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         OutlinedButton(onPressed: s.logout, child: const Text('تسجيل الخروج')),
       ]),
+    );
+  }
+
+  void _edit(BuildContext context) {
+    final d = s.me!;
+    final name = TextEditingController(text: d.name);
+    final year = TextEditingController(text: d.birthYear?.toString() ?? '');
+    final addr = TextEditingController(text: d.address ?? '');
+    final phone = TextEditingController(text: d.phone);
+    final sv = {...d.services};
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: C.paper,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Padding(
+          padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(c).viewInsets.bottom + 18),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('عدّل بياناتك', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: C.wine)),
+              const SizedBox(height: 12),
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم بالكامل')),
+              const SizedBox(height: 10),
+              TextField(controller: phone, keyboardType: TextInputType.phone, inputFormatters: [WesternDigits()], decoration: const InputDecoration(labelText: 'رقم الموبايل')),
+              const SizedBox(height: 10),
+              TextField(controller: year, keyboardType: TextInputType.number, inputFormatters: [WesternDigits()], decoration: const InputDecoration(labelText: 'سنة الميلاد')),
+              const SizedBox(height: 10),
+              TextField(controller: addr, decoration: const InputDecoration(labelText: 'العنوان')),
+              const SizedBox(height: 12),
+              const Text('بخدم في:', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, children: [
+                for (final x in Service.values)
+                  if (Rules.allowed(d, x))
+                    ChoiceChipX(label: serviceLabel[x]!, on: sv.contains(x), onTap: () => set(() => sv.contains(x) ? (sv.length > 1 ? sv.remove(x) : null) : sv.add(x))),
+              ]),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () {
+                  s.updateMe(name: name.text, birthYear: int.tryParse(year.text), address: addr.text, services: sv);
+                  final p = phone.text.trim();
+                  final phoneChanged = p.isNotEmpty && p != d.phone;
+                  if (phoneChanged) s.requestPhoneChange(p);
+                  Navigator.pop(c);
+                  setState(() {});
+                  toast(context, phoneChanged ? 'اتحفظ ✓ وتغيير الرقم راح للمسئول' : 'اتحفظ ✓');
+                },
+                child: const Text('حفظ'),
+              ),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 
@@ -167,6 +311,8 @@ class AdminScreen extends StatefulWidget {
 
 class _AdminScreenState extends State<AdminScreen> {
   Store get s => Store.i;
+  late final _note = TextEditingController(
+      text: s.todayNoteDate == ymd(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day)) ? (s.todayNote ?? '') : '');
 
   @override
   Widget build(BuildContext context) {
@@ -177,6 +323,13 @@ class _AdminScreenState extends State<AdminScreen> {
     return Scaffold(
       appBar: WineHeader(title: 'الإدارة', badge: const Pill('مسئول'), subtitle: 'الموافقات والحجز والجدول', onBell: widget.onBell),
       body: ListView(padding: const EdgeInsets.all(14), children: [
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: C.wineDark),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RosterScreen())),
+          icon: const Icon(Icons.groups_outlined),
+          label: const Text('📋 كشف الشمامسة والحضور'),
+        ),
+        const SizedBox(height: 6),
         // طلبات التسجيل
         SectionTitle('طلبات التسجيل (${ar(s.pending.length)})', icon: '🙋'),
         if (s.pending.isEmpty) const PaperCard(child: Text('مفيش طلبات جديدة', style: TextStyle(color: C.muted))),
@@ -236,6 +389,29 @@ class _AdminScreenState extends State<AdminScreen> {
           ]),
         ),
 
+        // رسالة النهاردة في كارت الصبح
+        const SectionTitle('حدث النهاردة (بيظهر في كارت الصبح)', icon: '📢'),
+        PaperCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(
+              controller: _note,
+              maxLines: 2,
+              decoration: const InputDecoration(hintText: 'مثلًا: عشية النهاردة الساعة ٦ مساءً'),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: FilledButton(
+                  onPressed: () {
+                    s.setTodayNote(_note.text);
+                    toast(context, _note.text.trim().isEmpty ? 'اتشالت الرسالة' : 'الرسالة ظهرت للكل ✓');
+                  },
+                  child: const Text('انشر للنهاردة'),
+                ),
+              ),
+            ]),
+          ]),
+        ),
         // الحضور بالـ GPS
         const SectionTitle('الحضور بالـ GPS', icon: '📍'),
         PaperCard(

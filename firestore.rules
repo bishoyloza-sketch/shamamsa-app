@@ -27,7 +27,7 @@ service cloud.firestore {
       // الشماس يعدّل بياناته، بس الموافقة والصلاحيات للمسئول
       allow update: if admin() || (signedIn() && mineOrFamily(id)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'role', 'familyOf']));
-      allow delete: if admin();
+      allow delete: if admin() || (signedIn() && resource.data.familyOf == request.auth.uid);
     }
 
     match /months/{m} {
@@ -54,6 +54,12 @@ service cloud.firestore {
       allow update, delete: if admin();
     }
 
+    // السنكسار: تذكارات كل يوم قبطي
+    match /synaxarium/{k} {
+      allow read: if true;
+      allow write: if admin();
+    }
+
     // أسامي الكشف بس (من غير موبايلات) علشان اقتراح الاسم في التسجيل
     match /roster/{r} {
       allow read: if true;
@@ -63,7 +69,7 @@ service cloud.firestore {
     // الحضور بالـ GPS: الشماس بيسجل حضوره بس، والمسئولين بس اللي يشوفوا
     match /attendance/{a} {
       allow get: if supervisor() || (signedIn() && a.matches('.*_' + request.auth.uid));
-      allow list: if supervisor();
+      allow list: if supervisor() || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if approved() && request.resource.data.uid == request.auth.uid
         && a == request.resource.data.massId + '_' + request.auth.uid;
       allow update: if false;
