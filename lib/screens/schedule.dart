@@ -180,43 +180,94 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
     ]);
   }
 
-  /// كارت الصبح: التحية والتاريخ الميلادي والقبطي والسنكسار ورسالة المسئول، وبعده قداس النهاردة أو بكرة
+  /// سطر صغير فوق قداس النهاردة أو بكرة
   Widget _dayBanner(DateTime d) {
     final n = DateTime.now();
     final today = DateTime(n.year, n.month, n.day);
     final diff = DateTime(d.year, d.month, d.day).difference(today).inDays;
     if (diff != 0 && diff != 1) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 2, 14, 2),
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+      decoration: BoxDecoration(color: C.goldSoft, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2C98C))),
+      child: Text(diff == 0 ? '⛪ ده توزيع قداس النهاردة' : '🌙 ده توزيع وقرايات قداس بكرة',
+          textAlign: TextAlign.center, style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 13)),
+    );
+  }
+
+  static bool _greeted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_greeted) {
+      _greeted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _greet());
+    }
+  }
+
+  /// رسالة الصبح: بتظهر أول ما البرنامج يفتح وتختفي لوحدها
+  Future<void> _greet() async {
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
     final (cy, cm, cd) = coptic(today);
     final first = (s.me?.name ?? '').split(RegExp(r'\s+')).first;
-    final hi = n.hour < 12 ? 'صباح الخير' : 'مساء الخير';
+    final hi = n.hour < 12 ? '☀️ صباح الخير' : '🌙 مساء الخير';
     final note = s.todayNoteDate == ymd(today) && (s.todayNote ?? '').isNotEmpty ? s.todayNote : null;
-    const small = TextStyle(color: C.ink, fontSize: 12.5, height: 1.5);
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 2, 12, 4),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFFFFF8E8), Color(0xFFF6E6C0)]),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2C98C)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('${n.hour < 12 ? '☀️' : '🌙'} $hi${first.isEmpty ? '' : ' يا $first'}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 15)),
-        Text('النهاردة ${dayNames[today.weekday]} ${ar(today.day)} ${monthNames[today.month - 1]} ${ar(today.year)} · ${ar(cd)} ${copticMonths[cm - 1]} ${ar(cy)} للشهداء',
-            style: small.copyWith(fontWeight: FontWeight.w700)),
-        FutureBuilder<List<String>>(
-          future: s.synaxOf(synaxKey(today)),
-          builder: (c, snap) {
-            final it = snap.data ?? const <String>[];
-            if (it.isEmpty) return const SizedBox.shrink();
-            return Text('✠ تذكار: ${it.join('، ')}', style: small);
-          },
+    final syn = await s.synaxOf(synaxKey(today));
+    if (!mounted) return;
+    var open = true;
+    Future.delayed(const Duration(seconds: 8), () {
+      if (open && mounted) Navigator.of(context, rootNavigator: true).pop();
+    });
+    await showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'close',
+      barrierColor: const Color(0x55000000),
+      transitionDuration: const Duration(milliseconds: 250),
+      transitionBuilder: (c, a, _, child) => FadeTransition(opacity: a, child: ScaleTransition(scale: Tween(begin: .92, end: 1.0).animate(a), child: child)),
+      pageBuilder: (c, _, __) => SafeArea(
+        child: Align(
+          alignment: const Alignment(0, -.35),
+          child: GestureDetector(
+            onTap: () => Navigator.of(c).pop(),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 22),
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFFFFFBF1), Color(0xFFF6E6C0)]),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: C.gold, width: 1.5),
+                  boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 18, offset: Offset(0, 6))],
+                ),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Logo(size: 54),
+                  const SizedBox(height: 6),
+                  Text('$hi${first.isEmpty ? '' : ' يا $first'}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 19)),
+                  const SizedBox(height: 4),
+                  Text('${dayNames[today.weekday]} ${ar(today.day)} ${monthNames[today.month - 1]} ${ar(today.year)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+                  Text('${ar(cd)} ${copticMonths[cm - 1]} ${ar(cy)} للشهداء', style: const TextStyle(color: C.muted, fontSize: 13.5)),
+                  if (syn.isNotEmpty) ...[
+                    const Divider(height: 18, color: Color(0xFFE2C98C)),
+                    const Text('✠ تذكار النهاردة', style: TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    for (final t in syn.take(3)) Text(t, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13.5, height: 1.5)),
+                  ],
+                  if (note != null) ...[
+                    const Divider(height: 18, color: Color(0xFFE2C98C)),
+                    Text('📢 $note', textAlign: TextAlign.center, style: const TextStyle(color: C.wineDark, fontWeight: FontWeight.w700, fontSize: 14)),
+                  ],
+                ]),
+              ),
+            ),
+          ),
         ),
-        if (note != null) Text('📢 $note', style: small.copyWith(color: C.wineDark, fontWeight: FontWeight.w700)),
-        const Divider(height: 10, color: Color(0xFFE2C98C)),
-        Text(diff == 0 ? '⛪ ده توزيع قداس النهاردة' : '🌙 ده توزيع وقرايات قداس بكرة',
-            textAlign: TextAlign.center, style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 13)),
-      ]),
+      ),
     );
+    open = false;
   }
 
   // ---------------- الأسبوع (صفحة واحدة) ----------------

@@ -72,11 +72,21 @@ class Store extends ChangeNotifier {
   String? todayNoteDate; // yyyy-mm-dd
   final Map<String, List<String>> synax = {}; // "3-25" -> تذكارات اليوم
 
+  bool _synaxLoaded = false;
+  /// السنكسار متخزن جوه البرنامج (assets/seed/synaxarium.json)، ولو المسئول عدّل يوم في السيرفر بيكسب
   Future<List<String>> synaxOf(String key) async {
-    if (synax.containsKey(key)) return synax[key]!;
-    final v = live ? await Live.i.loadSynax(key) : <String>[];
-    synax[key] = v;
-    return v;
+    if (!_synaxLoaded) {
+      _synaxLoaded = true;
+      try {
+        final js = jsonDecode(await rootBundle.loadString('assets/seed/synaxarium.json')) as Map<String, dynamic>;
+        js.forEach((k, v) => synax[k] = (v as List).cast<String>());
+      } catch (_) {}
+    }
+    if (live) {
+      final v = await Live.i.loadSynax(key);
+      if (v.isNotEmpty) synax[key] = v;
+    }
+    return synax[key] ?? const [];
   }
 
   void setTodayNote(String text) {
