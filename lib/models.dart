@@ -13,19 +13,21 @@ enum Role { deacon, supervisor, admin }
 enum Status { pending, approved, rejected }
 
 /// خانات القداس بالترتيب اللي بتظهر بيه في الجدول.
-enum Seat { altar1, altar2, altar3, bakr, boulos, kath, praxis }
+/// altar4 = خادم مذبح رابع اختياري، المسئول بس اللي بيضيفه.
+enum Seat { altar1, altar2, altar3, altar4, bakr, boulos, kath, praxis }
 
 const seatLabel = {
   Seat.altar1: 'مذبح',
   Seat.altar2: 'مذبح',
   Seat.altar3: 'مذبح',
+  Seat.altar4: 'مذبح',
   Seat.bakr: 'إنجيل باكر',
   Seat.boulos: 'البولس',
   Seat.kath: 'الكاثوليكون',
   Seat.praxis: 'الإبركسيس',
 };
 
-bool isAltar(Seat s) => s == Seat.altar1 || s == Seat.altar2 || s == Seat.altar3;
+bool isAltar(Seat s) => s == Seat.altar1 || s == Seat.altar2 || s == Seat.altar3 || s == Seat.altar4;
 
 Service serviceOf(Seat s) =>
     isAltar(s) ? Service.altar : (s == Seat.bakr ? Service.bakr : Service.read);
@@ -76,6 +78,7 @@ class Mass {
   /// القداس التاني مافيهوش إنجيل باكر، والقداس الأول يوم الجمعة الكاثوليكون بيتساب للكنيسة.
   List<Seat> get openSeats => Seat.values.where((s) {
         if (special != null) return false;
+        if (s == Seat.altar4) return seats[s] != null; // بيظهر بس لو المسئول حط حد فيه
         if (s == Seat.bakr && n == 2) return false;
         if (s == Seat.kath && date.weekday == DateTime.friday && n == 1) return false;
         return true;

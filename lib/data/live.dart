@@ -35,9 +35,10 @@ class Live {
 
   static Future<void> init() async {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    // البيانات بتتحفظ على الموبايل علشان البرنامج يفتح من غير نت، والتعديلات بتتبعت لوحدها لما النت يرجع.
     // بعض الشبكات بتقطع الاتصال المستمر بتاع Firestore، فنستخدم long polling علشان مايعلقش.
     if (kIsWeb) {
-      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: false);
+      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
     }
   }
 
@@ -234,8 +235,14 @@ class Live {
 
   void _watchMe(User u) {
     _meSub?.cancel();
-    _meSub = _db.doc('users/${u.uid}').snapshots().listen((doc) {
+    _meSub = _db.doc('users/${u.uid}').snapshots(includeMetadataChanges: true).listen((doc) {
+      if (!doc.metadata.isFromCache) _setOffline(false);
       if (!doc.exists) {
+        if (doc.metadata.isFromCache) {
+          // مفيش نت ومفيش نسخة محفوظة: نستنى السيرفر، ومانفتحش شاشة التسجيل بالغلط
+          _setOffline(true);
+          return;
+        }
         // اتأكد بالـ SMS ولسه مالوش بيانات: تسجيل جديد
         s.meId = null;
         s.phone = u.phoneNumber != null ? u.phoneNumber!.replaceFirst('+2', '') : (u.email ?? '').split('@').first;
@@ -261,8 +268,31 @@ class Live {
     }, onError: _err);
   }
 
+  Timer? _offTimer;
+
+  /// بنستنى ٣ ثواني قبل ما نقول «مفيش نت»، لأن أول قراءة دايمًا بتيجي من المحفوظ
+  void _setOffline(bool v) {
+    if (!v) {
+      _offTimer?.cancel();
+      _offTimer = null;
+      if (s.offline) {
+        s.offline = false;
+        s.changed();
+      }
+      return;
+    }
+    if (s.offline || _offTimer != null) return;
+    _offTimer = Timer(const Duration(seconds: 3), () {
+      _offTimer = null;
+      s.offline = true;
+      s.changed();
+    });
+  }
+
   void _startData(Deacon me) {
-    _subs.add(_db.doc('config/app').snapshots().listen((d) {
+    _subs.add(_db.doc('config/app').snapshots(includeMetadataChanges: true).listen((d) {
+      _setOffline(d.metadata.isFromCache);
+      if (!d.exists && d.metadata.isFromCache) return;
       final c = d.data() ?? {};
       final now = DateTime.now();
       s.liveMonth = c['liveMonth'] as String? ?? monthKeyOf(now);
@@ -343,6 +373,7 @@ class Live {
     _bkSub?.cancel();
     _bkMonth = null;
     _meSub?.cancel();
+    _setOffline(false);
     s.deacons.clear();
     s.months.clear();
     s.drafts.clear();
@@ -391,8 +422,16 @@ class Live {
 
   Future<void> recordAttendance(Mass m, String uid, String name, double dist) async {
     final ref = _db.doc('attendance/${m.id}_$uid');
-    if ((await ref.get()).exists) return;
-    await ref.set({'massId': m.id, 'month': m.monthKey, 'uid': uid, 'name': name, 'dist': dist.round(), 'at': FieldValue.serverTimestamp()});
+    final now = Timestamp.now();
+    var known = false;
+    try {
+      if ((await ref.get().timeout(const Duration(seconds: 8))).exists) return;
+      known = true;
+    } catch (_) {}
+    // من غير نت: بيتسجل بوقت الموبايل ويتبعت لما النت يرجع. ولو كان متسجل قبل كده السيرفر بيرفض التكرار.
+    unawaited(ref
+        .set({'massId': m.id, 'month': m.monthKey, 'uid': uid, 'name': name, 'dist': dist.round(), 'at': known ? FieldValue.serverTimestamp() : now})
+        .catchError((Object e) => debugPrint('attendance: $e')));
   }
 
   /// المسئول: يحفظ مكان الكنيسة من مكانه دلوقتي
@@ -415,6 +454,26 @@ class Live {
     s.changed();
   }
 
+  /// حجز مكان فاضي: بيتأكد من السيرفر إنه لسه فاضي، علشان اتنين ما ياخدوش نفس المكان
+  Future<String?> claimSeat(Mass m, Seat seat, String id) async {
+    const noNet = 'محتاج نت علشان تاخد المكان، جرّب لما النت يرجع';
+    if (s.offline) return noNet;
+    final ref = _db.doc('months/${m.monthKey}');
+    try {
+      final ok = await _db.runTransaction<bool>((t) async {
+        final d = await t.get(ref);
+        final seats = ((d.data()?['masses'] as Map?)?[m.id] as Map?)?['seats'] as Map?;
+        if (seats == null || seats[seat.name] != null) return false;
+        t.update(ref, {'masses.${m.id}.seats.${seat.name}': id});
+        return true;
+      }).timeout(const Duration(seconds: 15));
+      return ok ? null : 'حد سبقك للمكان ده';
+    } catch (e) {
+      debugPrint('claim: $e');
+      return noNet;
+    }
+  }
+
   Future<void> setSeat(Mass m, Seat seat, String? value) =>
       _db.doc('months/${m.monthKey}').update({'masses.${m.id}.seats.${seat.name}': value});
 
@@ -435,7 +494,7 @@ class Live {
 
   Future<List<String>> loadSynax(String key) async {
     try {
-      final d = await _db.doc('synaxarium/$key').get();
+      final d = await _db.doc('synaxarium/$key').get().timeout(const Duration(seconds: 4));
       return ((d.data()?['items'] as List?) ?? const []).cast<String>();
     } catch (_) {
       return const [];

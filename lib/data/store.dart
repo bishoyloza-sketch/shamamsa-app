@@ -54,6 +54,9 @@ class Store extends ChangeNotifier {
 
   bool loaded = false;
 
+  /// true = مفيش نت، والبيانات من آخر نسخة محفوظة على الموبايل
+  bool offline = false;
+
   // ---------------- الأسامي (للاقتراح وانت بتكتب) ----------------
   List<String> rosterNames = [];
   Iterable<String> get allNames => {
@@ -487,8 +490,13 @@ class Store extends ChangeNotifier {
   void withdraw(Mass m, Seat seat) {
     m.seats[seat] = null;
     if (live) Live.i.setSeat(m, seat, null);
-    _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
-        NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
+    if (seat == Seat.altar4) {
+      // الخادم الرابع اختياري: المكان بيختفي، والمسئول بس اللي يعرف
+      _note('admin', 'اعتذار الخادم الرابع', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
+    } else {
+      _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
+          NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
+    }
     notifyListeners();
   }
 
@@ -500,13 +508,18 @@ class Store extends ChangeNotifier {
     return Rules.canTake(d, m, seat);
   }
 
-  void claim(Mass m, Seat seat) {
+  /// بيرجع رسالة لو ماينفعش (مفيش نت، أو حد سبقه للمكان)
+  Future<String?> claim(Mass m, Seat seat) async {
+    if (live) {
+      final err = await Live.i.claimSeat(m, seat, meId!);
+      if (err != null) return err;
+    }
     m.seats[seat] = meId;
-    if (live) Live.i.setSeat(m, seat, meId);
     for (final n in notes) {
       if (n.massId == m.id && n.seat == seat) n.read = true;
     }
     notifyListeners();
+    return null;
   }
 
   // ---------------- الحجز ----------------

@@ -54,5 +54,22 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // نسخة محفوظة من البرنامج علشان يفتح من غير نت (sw.js)
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function () {
+          return navigator.serviceWorker.ready;
+        }).then(function (reg) {
+          function save() {
+            var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; });
+            reg.active.postMessage({ save: ['/'].concat(urls) });
+          }
+          setTimeout(save, 6000);
+          setTimeout(save, 25000);
+        }).catch(function () {});
+      });
+    }
+  </script>
 </body>
 </html>

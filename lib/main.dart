@@ -68,7 +68,25 @@ class _RootState extends State<Root> {
       builder: (context, _) {
         final s = Store.i;
         if (!s.loaded)
-          return const Scaffold(body: Center(child: Logo(size: 120)));
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Logo(size: 120),
+                  if (s.offline)
+                    const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text(
+                        'مفيش نت دلوقتي. افتح النت مرة واحدة علشان الجدول يتحفظ على الموبايل.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: C.muted),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
         switch (s.step) {
           case AuthStep.register:
             return const RegisterScreen();
@@ -194,7 +212,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               border: Border(top: BorderSide(color: C.line)),
             ),
             child: SafeArea(
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (s.offline)
+                    Container(
+                      width: double.infinity,
+                      color: C.goldSoft,
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: const Text(
+                        '📴 من غير نت · آخر نسخة محفوظة',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: C.wine, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  Row(
                 children: [
                   for (var i = 0; i < items.length; i++)
                     Expanded(
@@ -258,6 +290,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
+                ],
+                  ),
                 ],
               ),
             ),
