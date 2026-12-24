@@ -329,7 +329,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       // كل الأسبوع لازم يدخل في الشاشة: نحسب ارتفاع السطر من المساحة المتاحة
       const headH = 34.0, gap = 8.0, bottom = 48.0;
       final avail = box.maxHeight - bottom - groups.length * (headH + gap + 2);
-      final rowH = (avail / (groups.length * 7)).clamp(17.0, 30.0);
+      final rows = groups.fold<int>(0, (a, g) => a + 4 + _Grid.altarSeats(g, false).length);
+      final rowH = (avail / rows).clamp(17.0, 30.0);
       final font = (rowH * .55).clamp(10.0, 13.0);
       return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(10, 4, 10, bottom),
@@ -503,13 +504,17 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
 }
 
 Future<void> withdrawFlow(BuildContext context, Mass m, Seat seat, VoidCallback done) async {
+  if (Store.i.offline) {
+    toast(context, 'محتاج نت علشان الاعتذار يوصل للمسئول والشمامسة');
+    return;
+  }
   final ok = await confirm(context, 'تأكيد الاعتذار',
       'هتعتذر عن ${seatLabel[seat]} يوم ${dayTitle(m.date)} (${m.title}).\n\nالمكان هيفضى وهيروح إشعار لكل الشمامسة علشان حد ياخده، والمسئول هيعرف.',
       yes: 'أيوه، اعتذر', danger: true);
   if (!ok) return;
   Store.i.withdraw(m, seat);
   done();
-  if (context.mounted) toast(context, 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
+  if (context.mounted) toast(context, seat == Seat.altar4 ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
 }
 
 /// كارت القداس: خدام المذبح والقراءات، مع أزرار اعتذار وحجز المكان الفاضي.
@@ -584,9 +589,9 @@ class _NameChip extends StatelessWidget {
             ? () async {
                 final ok = await confirm(context, 'تاخد المكان ده؟', '${seatLabel[seat]} · ${dayTitle(mass.date)} · ${mass.title}', yes: 'أيوه، احجزه');
                 if (!ok) return;
-                s.claim(mass, seat);
+                final err = await s.claim(mass, seat);
                 onChange();
-                if (context.mounted) toast(context, 'ربنا يبارك خدمتك، المكان بقى باسمك');
+                if (context.mounted) toast(context, err ?? 'ربنا يبارك خدمتك، المكان بقى باسمك');
               }
             : null,
         child: Container(
@@ -642,9 +647,19 @@ class _Grid extends StatelessWidget {
 
   static const readings = [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis];
 
+  /// ٣ خدام مذبح، والرابع بيظهر لو متحط فيه حد، أو للمسئول في صفحة اليوم علشان يضيفه
+  static List<Seat> altarSeats(List<Mass> ms, bool canAdd) => [
+        Seat.altar1,
+        Seat.altar2,
+        Seat.altar3,
+        if (canAdd || ms.any((m) => m.seats[Seat.altar4] != null)) Seat.altar4,
+      ];
+
   @override
   Widget build(BuildContext context) {
     final n = slots ?? masses.length;
+    final altars = altarSeats(masses, onOpenDay == null && Store.i.me?.isAdmin == true && masses.any((m) => m.special == null));
+    final rows = altars.length + readings.length;
     final cols = [for (var i = 0; i < n; i++) i < masses.length ? masses[i] : null];
     final labelStyle = TextStyle(color: _T.label, fontWeight: FontWeight.w700, fontSize: font * .9);
     Widget label(String t, {Color? color, double? h, Color? bg}) => Container(
@@ -680,10 +695,10 @@ class _Grid extends StatelessWidget {
         ),
       ));
       if (m == null) {
-        cells.add(Container(height: rowH * 7, color: const Color(0xFFFBF8F1)));
+        cells.add(Container(height: rowH * rows, color: const Color(0xFFFBF8F1)));
       } else if (m.special != null) {
         cells.add(Container(
-          height: rowH * 7,
+          height: rowH * rows,
           color: const Color(0xFFFBF8F1),
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
           child: Container(
@@ -696,7 +711,7 @@ class _Grid extends StatelessWidget {
         final open = m.openSeats;
         cells.add(Container(
           decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
-          child: Column(children: [for (final seat in [Seat.altar1, Seat.altar2, Seat.altar3]) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
+          child: Column(children: [for (final seat in altars) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
         ));
         for (var i = 0; i < readings.length; i++) {
           cells.add(Container(
@@ -721,7 +736,7 @@ class _Grid extends StatelessWidget {
       SizedBox(height: headH, width: labelW),
       Container(
         decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
-        child: label('خدام المذبح', color: C.wine, h: rowH * 3),
+        child: label('خدام المذبح', color: C.wine, h: rowH * altars.length),
       ),
       for (var i = 0; i < readings.length; i++)
         Container(
@@ -740,6 +755,15 @@ class _Grid extends StatelessWidget {
   Widget _cell(BuildContext context, Mass m, Seat seat, bool exists) {
     final s = Store.i;
     if (!exists) {
+      if (seat == Seat.altar4 && s.me?.isAdmin == true && onOpenDay == null) {
+        return InkWell(
+          onTap: () => adminSeatSheet(context, m, seat, onChange),
+          child: SizedBox(
+            height: rowH,
+            child: Center(child: Text('＋ خادم رابع', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
+          ),
+        );
+      }
       // مفيش المكان ده في القداس (زي إنجيل باكر في القداس التاني)
       final hatch = !isAltar(seat);
       final adminEdit = s.me?.isAdmin == true && onOpenDay == null && seat == Seat.kath && m.special == null;
@@ -773,9 +797,9 @@ class _Grid extends StatelessWidget {
             ? () async {
                 final ok = await confirm(context, 'تاخد المكان ده؟', '${seatLabel[seat]} · ${dayTitle(m.date)} · ${m.title}', yes: 'أيوه، احجزه');
                 if (!ok) return;
-                s.claim(m, seat);
+                final err = await s.claim(m, seat);
                 onChange();
-                if (context.mounted) toast(context, 'ربنا يبارك خدمتك، المكان بقى باسمك');
+                if (context.mounted) toast(context, err ?? 'ربنا يبارك خدمتك، المكان بقى باسمك');
               }
             : null,
         child: SizedBox(
