@@ -1,0 +1,333 @@
+diff --git a/lib/data/live.dart b/lib/data/live.dart
+index fd9d03d..489522d 100644
+--- a/lib/data/live.dart
++++ b/lib/data/live.dart
+@@ -37,0 +38 @@ class Live {
++    // البيانات بتتحفظ على الموبايل علشان البرنامج يفتح من غير نت، والتعديلات بتتبعت لوحدها لما النت يرجع.
+@@ -40 +41 @@ class Live {
+-      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: false);
++      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
+@@ -237 +238,2 @@ class Live {
+-    _meSub = _db.doc('users/${u.uid}').snapshots().listen((doc) {
++    _meSub = _db.doc('users/${u.uid}').snapshots(includeMetadataChanges: true).listen((doc) {
++      if (!doc.metadata.isFromCache) _setOffline(false);
+@@ -238,0 +241,5 @@ class Live {
++        if (doc.metadata.isFromCache) {
++          // مفيش نت ومفيش نسخة محفوظة: نستنى السيرفر، ومانفتحش شاشة التسجيل بالغلط
++          _setOffline(true);
++          return;
++        }
+@@ -263,0 +271,21 @@ class Live {
++  Timer? _offTimer;
++
++  /// بنستنى ٣ ثواني قبل ما نقول «مفيش نت»، لأن أول قراءة دايمًا بتيجي من المحفوظ
++  void _setOffline(bool v) {
++    if (!v) {
++      _offTimer?.cancel();
++      _offTimer = null;
++      if (s.offline) {
++        s.offline = false;
++        s.changed();
++      }
++      return;
++    }
++    if (s.offline || _offTimer != null) return;
++    _offTimer = Timer(const Duration(seconds: 3), () {
++      _offTimer = null;
++      s.offline = true;
++      s.changed();
++    });
++  }
++
+@@ -265 +293,3 @@ class Live {
+-    _subs.add(_db.doc('config/app').snapshots().listen((d) {
++    _subs.add(_db.doc('config/app').snapshots(includeMetadataChanges: true).listen((d) {
++      _setOffline(d.metadata.isFromCache);
++      if (!d.exists && d.metadata.isFromCache) return;
+@@ -345,0 +376 @@ class Live {
++    _setOffline(false);
+@@ -394,2 +425,10 @@ class Live {
+-    if ((await ref.get()).exists) return;
+-    await ref.set({'massId': m.id, 'month': m.monthKey, 'uid': uid, 'name': name, 'dist': dist.round(), 'at': FieldValue.serverTimestamp()});
++    final now = Timestamp.now();
++    var known = false;
++    try {
++      if ((await ref.get().timeout(const Duration(seconds: 8))).exists) return;
++      known = true;
++    } catch (_) {}
++    // من غير نت: بيتسجل بوقت الموبايل ويتبعت لما النت يرجع. ولو كان متسجل قبل كده السيرفر بيرفض التكرار.
++    unawaited(ref
++        .set({'massId': m.id, 'month': m.monthKey, 'uid': uid, 'name': name, 'dist': dist.round(), 'at': known ? FieldValue.serverTimestamp() : now})
++        .catchError((Object e) => debugPrint('attendance: $e')));
+@@ -417,0 +457,20 @@ class Live {
++  /// حجز مكان فاضي: بيتأكد من السيرفر إنه لسه فاضي، علشان اتنين ما ياخدوش نفس المكان
++  Future<String?> claimSeat(Mass m, Seat seat, String id) async {
++    const noNet = 'محتاج نت علشان تاخد المكان، جرّب لما النت يرجع';
++    if (s.offline) return noNet;
++    final ref = _db.doc('months/${m.monthKey}');
++    try {
++      final ok = await _db.runTransaction<bool>((t) async {
++        final d = await t.get(ref);
++        final seats = ((d.data()?['masses'] as Map?)?[m.id] as Map?)?['seats'] as Map?;
++        if (seats == null || seats[seat.name] != null) return false;
++        t.update(ref, {'masses.${m.id}.seats.${seat.name}': id});
++        return true;
++      }).timeout(const Duration(seconds: 15));
++      return ok ? null : 'حد سبقك للمكان ده';
++    } catch (e) {
++      debugPrint('claim: $e');
++      return noNet;
++    }
++  }
++
+@@ -438 +497 @@ class Live {
+-      final d = await _db.doc('synaxarium/$key').get();
++      final d = await _db.doc('synaxarium/$key').get().timeout(const Duration(seconds: 4));
+diff --git a/lib/data/store.dart b/lib/data/store.dart
+index 4f2cfcc..9dd8170 100644
+--- a/lib/data/store.dart
++++ b/lib/data/store.dart
+@@ -56,0 +57,3 @@ class Store extends ChangeNotifier {
++  /// true = مفيش نت، والبيانات من آخر نسخة محفوظة على الموبايل
++  bool offline = false;
++
+@@ -490,2 +493,7 @@ class Store extends ChangeNotifier {
+-    _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
+-        NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
++    if (seat == Seat.altar4) {
++      // الخادم الرابع اختياري: المكان بيختفي، والمسئول بس اللي يعرف
++      _note('admin', 'اعتذار الخادم الرابع', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
++    } else {
++      _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
++          NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);
++    }
+@@ -503 +511,6 @@ class Store extends ChangeNotifier {
+-  void claim(Mass m, Seat seat) {
++  /// بيرجع رسالة لو ماينفعش (مفيش نت، أو حد سبقه للمكان)
++  Future<String?> claim(Mass m, Seat seat) async {
++    if (live) {
++      final err = await Live.i.claimSeat(m, seat, meId!);
++      if (err != null) return err;
++    }
+@@ -505 +517,0 @@ class Store extends ChangeNotifier {
+-    if (live) Live.i.setSeat(m, seat, meId);
+@@ -509,0 +522 @@ class Store extends ChangeNotifier {
++    return null;
+diff --git a/lib/main.dart b/lib/main.dart
+index 4c396cd..fc877e5 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -71 +71,19 @@ class _RootState extends State<Root> {
+-          return const Scaffold(body: Center(child: Logo(size: 120)));
++          return Scaffold(
++            body: Center(
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  const Logo(size: 120),
++                  if (s.offline)
++                    const Padding(
++                      padding: EdgeInsets.all(20),
++                      child: Text(
++                        'مفيش نت دلوقتي. افتح النت مرة واحدة علشان الجدول يتحفظ على الموبايل.',
++                        textAlign: TextAlign.center,
++                        style: TextStyle(color: C.muted),
++                      ),
++                    ),
++                ],
++              ),
++            ),
++          );
+@@ -197 +215,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
+-              child: Row(
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  if (s.offline)
++                    Container(
++                      width: double.infinity,
++                      color: C.goldSoft,
++                      padding: const EdgeInsets.symmetric(vertical: 3),
++                      child: const Text(
++                        '📴 من غير نت · آخر نسخة محفوظة',
++                        textAlign: TextAlign.center,
++                        style: TextStyle(color: C.wine, fontSize: 12, fontWeight: FontWeight.w700),
++                      ),
++                    ),
++                  Row(
+@@ -261,0 +294,2 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
++                  ),
++                ],
+diff --git a/lib/models.dart b/lib/models.dart
+index c68f6d0..6a21813 100644
+--- a/lib/models.dart
++++ b/lib/models.dart
+@@ -16 +16,2 @@ enum Status { pending, approved, rejected }
+-enum Seat { altar1, altar2, altar3, bakr, boulos, kath, praxis }
++/// altar4 = خادم مذبح رابع اختياري، المسئول بس اللي بيضيفه.
++enum Seat { altar1, altar2, altar3, altar4, bakr, boulos, kath, praxis }
+@@ -21,0 +23 @@ const seatLabel = {
++  Seat.altar4: 'مذبح',
+@@ -28 +30 @@ const seatLabel = {
+-bool isAltar(Seat s) => s == Seat.altar1 || s == Seat.altar2 || s == Seat.altar3;
++bool isAltar(Seat s) => s == Seat.altar1 || s == Seat.altar2 || s == Seat.altar3 || s == Seat.altar4;
+@@ -78,0 +81 @@ class Mass {
++        if (s == Seat.altar4) return seats[s] != null; // بيظهر بس لو المسئول حط حد فيه
+diff --git a/lib/screens/schedule.dart b/lib/screens/schedule.dart
+index b319565..7e996e1 100644
+--- a/lib/screens/schedule.dart
++++ b/lib/screens/schedule.dart
+@@ -332 +332,2 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
+-      final rowH = (avail / (groups.length * 7)).clamp(17.0, 30.0);
++      final rows = groups.fold<int>(0, (a, g) => a + 4 + _Grid.altarSeats(g, false).length);
++      final rowH = (avail / rows).clamp(17.0, 30.0);
+@@ -505,0 +507,4 @@ Future<void> withdrawFlow(BuildContext context, Mass m, Seat seat, VoidCallback
++  if (Store.i.offline) {
++    toast(context, 'محتاج نت علشان الاعتذار يوصل للمسئول والشمامسة');
++    return;
++  }
+@@ -512 +517 @@ Future<void> withdrawFlow(BuildContext context, Mass m, Seat seat, VoidCallback
+-  if (context.mounted) toast(context, 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
++  if (context.mounted) toast(context, seat == Seat.altar4 ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
+@@ -587 +592 @@ class _NameChip extends StatelessWidget {
+-                s.claim(mass, seat);
++                final err = await s.claim(mass, seat);
+@@ -589 +594 @@ class _NameChip extends StatelessWidget {
+-                if (context.mounted) toast(context, 'ربنا يبارك خدمتك، المكان بقى باسمك');
++                if (context.mounted) toast(context, err ?? 'ربنا يبارك خدمتك، المكان بقى باسمك');
+@@ -644,0 +650,8 @@ class _Grid extends StatelessWidget {
++  /// ٣ خدام مذبح، والرابع بيظهر لو متحط فيه حد، أو للمسئول في صفحة اليوم علشان يضيفه
++  static List<Seat> altarSeats(List<Mass> ms, bool canAdd) => [
++        Seat.altar1,
++        Seat.altar2,
++        Seat.altar3,
++        if (canAdd || ms.any((m) => m.seats[Seat.altar4] != null)) Seat.altar4,
++      ];
++
+@@ -647,0 +661,2 @@ class _Grid extends StatelessWidget {
++    final altars = altarSeats(masses, onOpenDay == null && Store.i.me?.isAdmin == true && masses.any((m) => m.special == null));
++    final rows = altars.length + readings.length;
+@@ -683 +698 @@ class _Grid extends StatelessWidget {
+-        cells.add(Container(height: rowH * 7, color: const Color(0xFFFBF8F1)));
++        cells.add(Container(height: rowH * rows, color: const Color(0xFFFBF8F1)));
+@@ -686 +701 @@ class _Grid extends StatelessWidget {
+-          height: rowH * 7,
++          height: rowH * rows,
+@@ -699 +714 @@ class _Grid extends StatelessWidget {
+-          child: Column(children: [for (final seat in [Seat.altar1, Seat.altar2, Seat.altar3]) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
++          child: Column(children: [for (final seat in altars) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
+@@ -724 +739 @@ class _Grid extends StatelessWidget {
+-        child: label('خدام المذبح', color: C.wine, h: rowH * 3),
++        child: label('خدام المذبح', color: C.wine, h: rowH * altars.length),
+@@ -742,0 +758,9 @@ class _Grid extends StatelessWidget {
++      if (seat == Seat.altar4 && s.me?.isAdmin == true && onOpenDay == null) {
++        return InkWell(
++          onTap: () => adminSeatSheet(context, m, seat, onChange),
++          child: SizedBox(
++            height: rowH,
++            child: Center(child: Text('＋ خادم رابع', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
++          ),
++        );
++      }
+@@ -776 +800 @@ class _Grid extends StatelessWidget {
+-                s.claim(m, seat);
++                final err = await s.claim(m, seat);
+@@ -778 +802 @@ class _Grid extends StatelessWidget {
+-                if (context.mounted) toast(context, 'ربنا يبارك خدمتك، المكان بقى باسمك');
++                if (context.mounted) toast(context, err ?? 'ربنا يبارك خدمتك، المكان بقى باسمك');
+diff --git a/web/index.html b/web/index.html
+index 985a74f..1667684 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -56,0 +57,17 @@
++  <script>
++    // نسخة محفوظة من البرنامج علشان يفتح من غير نت (sw.js)
++    if ('serviceWorker' in navigator) {
++      window.addEventListener('load', function () {
++        navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function () {
++          return navigator.serviceWorker.ready;
++        }).then(function (reg) {
++          function save() {
++            var urls = performance.getEntriesByType('resource').map(function (e) { return e.name; });
++            reg.active.postMessage({ save: ['/'].concat(urls) });
++          }
++          setTimeout(save, 6000);
++          setTimeout(save, 25000);
++        }).catch(function () {});
++      });
++    }
++  </script>
+diff --git a/web/sw.js b/web/sw.js
+new file mode 100644
+index 0000000..a382af8
+--- /dev/null
++++ b/web/sw.js
+@@ -0,0 +1,68 @@
++// تشغيل البرنامج من غير نت: السيرفر الأول دايمًا، ولو النت مقطوع أو بطيء بنفتح آخر نسخة محفوظة.
++const CACHE = 'shamamsa-v1';
++const SLOW_MS = 6000;
++
++self.addEventListener('install', () => self.skipWaiting());
++self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
++
++// 'server' = ملفات البرنامج، 'fixed' = مكتبات وخطوط بعنوان ثابت لكل إصدار، null = مانلمسهاش (قاعدة البيانات والدخول)
++function kindOf(url) {
++  const u = new URL(url);
++  if (u.origin === self.location.origin) {
++    if (u.pathname.startsWith('/__/') || u.pathname === '/stamp.txt' || u.pathname === '/sw.js') return null;
++    return 'server';
++  }
++  if (u.hostname === 'fonts.gstatic.com') return 'fixed';
++  if (u.hostname === 'www.gstatic.com' && u.pathname.startsWith('/firebasejs/')) return 'fixed';
++  return null;
++}
++
++function keyOf(url) {
++  const u = new URL(url);
++  return u.origin === self.location.origin ? u.origin + u.pathname : u.href;
++}
++
++async function fetchAndSave(req, key) {
++  const res = await fetch(req);
++  if (res.ok) await (await caches.open(CACHE)).put(key, res.clone());
++  return res;
++}
++
++async function serverFirst(e, key) {
++  const net = fetchAndSave(e.request, key);
++  e.waitUntil(net.catch(() => {}));
++  const saved = await (await caches.open(CACHE)).match(key);
++  if (!saved) return net;
++  const slow = new Promise((ok) => setTimeout(() => ok(saved), SLOW_MS));
++  return Promise.race([net.catch(() => saved), slow]);
++}
++
++self.addEventListener('fetch', (e) => {
++  if (e.request.method !== 'GET' || e.request.headers.has('range')) return;
++  const kind = kindOf(e.request.url);
++  if (!kind) return;
++  const key = keyOf(e.request.url);
++  if (kind === 'server') {
++    e.respondWith(serverFirst(e, key));
++  } else {
++    e.respondWith(caches.open(CACHE).then((c) => c.match(key)).then((r) => r || fetchAndSave(e.request, key)));
++  }
++});
++
++// أول مرة البرنامج بيفتح، الصفحة بتبعت الملفات اللي حمّلتها علشان نحفظها
++self.addEventListener('message', (e) => {
++  if (!e.data || !Array.isArray(e.data.save)) return;
++  e.waitUntil((async () => {
++    const c = await caches.open(CACHE);
++    for (const raw of new Set(e.data.save)) {
++      try {
++        const url = new URL(raw, self.location.origin).href;
++        if (!kindOf(url)) continue;
++        const key = keyOf(url);
++        if (await c.match(key)) continue;
++        const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
++        if (res.ok) await c.put(key, res);
++      } catch (_) {}
++    }
++  })());
++});
