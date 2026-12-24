@@ -162,6 +162,12 @@ class Scheduler {
         rest.add(id);
       }
     }
+    for (final id in [...rest]) {
+      if (!Rules.takesBoulos(deacons[id]!) || !free.contains(Seat.boulos)) continue;
+      put(id, m, Seat.boulos);
+      free.remove(Seat.boulos);
+      rest.remove(id);
+    }
     rest.sort((a, b) => (deacons[a]!.birthYear ?? 3000).compareTo(deacons[b]!.birthYear ?? 3000));
     const ageOrder = [Seat.boulos, Seat.praxis, Seat.kath];
     // الصغير (١٧ سنة أو أقل) بياخد الكاثوليكون

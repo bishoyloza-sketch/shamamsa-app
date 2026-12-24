@@ -10,6 +10,7 @@ class Rules {
     'ناجي عبد', 'يوسف وليم', 'عاطف زكريا', 'عاطف فريد', 'ممدوح هنري', 'رشدي راغب', 'جون باسم',
   ];
   static const kathOnly = ['ثروت رمزي'];
+  static const boulosFirst = ['عاطف فريد']; // بياخد أطول قراية (البولس) حتى لو معاه حد أكبر
 
   static bool _match(Deacon d, List<String> list) => list.any((p) => d.name.startsWith(p));
 
@@ -18,6 +19,8 @@ class Rules {
     if (s == Service.bakr && _match(d, noBakr)) return false;
     return true;
   }
+
+  static bool takesBoulos(Deacon d) => _match(d, boulosFirst);
 
   static Seat? onlySeat(Deacon d) => _match(d, kathOnly) ? Seat.kath : null;
 
