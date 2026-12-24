@@ -1,0 +1,294 @@
+diff --git a/lib/data/readings.dart b/lib/data/readings.dart
+new file mode 100644
+index 0000000..ec0b8d9
+--- /dev/null
++++ b/lib/data/readings.dart
+@@ -0,0 +1,62 @@
++import '../models.dart';
++
++/// ترتيب قراءات كل يوم من الأطول للأقصر، محسوب من عدد حروف نص القطمارس (ومتراجع على سانت تكلا).
++/// حرف لكل يوم من ١ ديسمبر ٢٠٢٦ لحد ٣١ ديسمبر ٢٠٢٩. الرقم = مكانه في _orders، و«-» = مفيش قداس عادي (أسبوع الآلام).
++class Readings {
++  static const _orders = [
++    [Seat.boulos, Seat.kath, Seat.praxis],
++    [Seat.boulos, Seat.praxis, Seat.kath],
++    [Seat.kath, Seat.boulos, Seat.praxis],
++    [Seat.kath, Seat.praxis, Seat.boulos],
++    [Seat.praxis, Seat.boulos, Seat.kath],
++    [Seat.praxis, Seat.kath, Seat.boulos],
++  ];
++
++  static const _days =
++      '1021110411154310100011410510344'
++      '3515001010351011413411301011501'
++      '5114450001414105441403210140040'
++      '1314014031455152152323145400155'
++      '4150104511001511004144-----1040'
++      '5104532553144235430523231441400'
++      '0452050453011111041045051051301'
++      '1450104101000401555111140441554'
++      '1415315041002115301115300415441'
++      '5240011413531105401515231511113'
++      '0110151111011111224141411340011'
++      '1100140501540555104114101102110'
++      '0411454310100111411540344150501'
++      '1011351001113414341011000511413'
++      '2101414105414014031455151152323'
++      '1454001552150104511001511004044'
++      '-----10405104532553144235430523'
++      '2314434000452050453011111151100'
++      '1015131454041005351050301145014'
++      '4101004401515411144411554145531'
++      '5144002115501113350415041524021'
++      '4135343054011152315141130115151'
++      '1105111112141414103400111100145'
++      '0015405051041441011011100414154'
++      '3100001114105403413505001011351'
++      '0111134113410103210111455001401'
++      '4031455151152323145400155415010'
++      '4521001511004144-----1040510453'
++      '2553144235430523231443400045205'
++      '0453011111151011101511014015134'
++      '4540410453510013011400144100004'
++      '4011554111404115501455311044002'
++      '1155011353504104415242014135413'
++      '0540151523111411301151511015111'
++      '1221414111034001111001500015455'
++      '0510441410111211004411543101001'
++      '11110540314';
++
++  static bool isReading(Seat s) => s == Seat.boulos || s == Seat.kath || s == Seat.praxis;
++
++  /// قراءات القداس من الأطول للأقصر. لو اليوم بره الفترة: البولس ثم الإبركسيس ثم الكاثوليكون.
++  static List<Seat> longestFirst(Mass m) {
++    final i = DateTime.utc(m.date.year, m.date.month, m.date.day).difference(DateTime.utc(2026, 12, 1)).inDays;
++    final n = i >= 0 && i < _days.length ? int.tryParse(_days[i]) ?? 1 : 1;
++    return _orders[n].where(m.openSeats.contains).toList();
++  }
++}
+diff --git a/lib/data/rules.dart b/lib/data/rules.dart
+index ff2fc81..bf8c314 100644
+--- a/lib/data/rules.dart
++++ b/lib/data/rules.dart
+@@ -1,0 +2 @@ import '../models.dart';
++import 'readings.dart';
+@@ -12,2 +13,2 @@ class Rules {
+-  static const kathOnly = ['ثروت رمزي'];
+-  static const boulosFirst = ['عاطف فريد']; // بياخد أطول قراية (البولس) حتى لو معاه حد أكبر
++  static const shortest = ['ثروت رمزي']; // أقصر قراية في اليوم، مهما كانت
++  static const longest = ['عاطف فريد']; // أطول قراية في اليوم، مهما كانت
+@@ -23,3 +24,2 @@ class Rules {
+-  static bool takesBoulos(Deacon d) => _match(d, boulosFirst);
+-
+-  static Seat? onlySeat(Deacon d) => _match(d, kathOnly) ? Seat.kath : null;
++  static bool takesShortest(Deacon d) => _match(d, shortest);
++  static bool takesLongest(Deacon d) => _match(d, longest);
+@@ -30,2 +30 @@ class Rules {
+-    final only = onlySeat(d);
+-    if (only != null && !isAltar(seat) && seat != only) return false;
++    if (takesShortest(d) && Readings.isReading(seat) && Readings.longestFirst(m).lastOrNull != seat) return false;
+diff --git a/lib/data/scheduler.dart b/lib/data/scheduler.dart
+index 0f64223..76e3b98 100644
+--- a/lib/data/scheduler.dart
++++ b/lib/data/scheduler.dart
+@@ -3,0 +4 @@ import '../models.dart';
++import 'readings.dart';
+@@ -92 +93 @@ class Scheduler {
+-        if (weekend(m.date) ? (weekendAltar[id] ?? 0) >= 2 : (midAltar[id] ?? 0) >= 3) return false;
++        if (weekend(m.date) ? (weekendAltar[id] ?? 0) >= 1 : (midAltar[id] ?? 0) >= 3) return false;
+@@ -94 +95,2 @@ class Scheduler {
+-        if (weekend(m.date) ? (weekendRead[id] ?? 0) >= 2 : (midRead[id] ?? 0) >= 3) return false;
++        // الجمعة والسبت والأحد: مرة مذبح ومرة قراءات بس في الشهر كله
++        if (weekend(m.date) ? (weekendRead[id] ?? 0) >= 1 : (midRead[id] ?? 0) >= 3) return false;
+@@ -124,5 +126,7 @@ class Scheduler {
+-      for (final seat in seats.where(isAltar)) {
+-        final c = pool.where((id) => !used.contains(id) && canServe(id, m, Service.altar)).toList();
+-        if (c.isEmpty) break;
+-        used.add(c.first);
+-        put(c.first, m, seat);
++      final altarSeats = seats.where(isAltar).toList();
++      final servers = pool.where((id) => canServe(id, m, Service.altar)).take(altarSeats.length).toList()
++        // الأكبر سنًا الأول، واللي سنه مش معروف في الآخر
++        ..sort((a, b) => (deacons[a]!.birthYear ?? 3000).compareTo(deacons[b]!.birthYear ?? 3000));
++      for (var i = 0; i < servers.length; i++) {
++        used.add(servers[i]);
++        put(servers[i], m, altarSeats[i]);
+@@ -138 +142 @@ class Scheduler {
+-      // القراءات: نختار القراء وبعدين نرتبهم بالسن
++      // القراءات: نختار القراء وبعدين نوزعهم على القراءات بالطول
+@@ -147 +151 @@ class Scheduler {
+-      _placeReaders(m, readSeats, readers, put);
++      _placeReaders(m, readers, put);
+@@ -152,17 +156,7 @@ class Scheduler {
+-  /// الأكبر سنًا البولس، وبعده الإبركسيس، والأصغر الكاثوليكون. الطلبات الخاصة ليها الأولوية.
+-  void _placeReaders(Mass m, List<Seat> readSeats, List<String> readers, void Function(String, Mass, Seat) put) {
+-    final free = [...readSeats];
+-    final rest = <String>[];
+-    for (final id in readers) {
+-      final only = Rules.onlySeat(deacons[id]!);
+-      if (only != null && free.contains(only)) {
+-        put(id, m, only);
+-        free.remove(only);
+-      } else if (only == null) {
+-        rest.add(id);
+-      }
+-    }
+-    for (final id in [...rest]) {
+-      if (!Rules.takesBoulos(deacons[id]!) || !free.contains(Seat.boulos)) continue;
+-      put(id, m, Seat.boulos);
+-      free.remove(Seat.boulos);
++  /// القراءات بالطول مش بالسن: عاطف فريد الأطول، وثروت رمزي الأقصر، والباقي بترتيب الأولوية.
++  void _placeReaders(Mass m, List<String> readers, void Function(String, Mass, Seat) put) {
++    final free = Readings.longestFirst(m);
++    final rest = [...readers];
++    void take(String id, Seat seat) {
++      put(id, m, seat);
++      free.remove(seat);
+@@ -171,2 +165,7 @@ class Scheduler {
+-    rest.sort((a, b) => (deacons[a]!.birthYear ?? 3000).compareTo(deacons[b]!.birthYear ?? 3000));
+-    const ageOrder = [Seat.boulos, Seat.praxis, Seat.kath];
++
++    for (final id in readers.where((x) => Rules.takesLongest(deacons[x]!))) {
++      if (free.isNotEmpty) take(id, free.first);
++    }
++    for (final id in readers.where((x) => Rules.takesShortest(deacons[x]!))) {
++      if (free.isNotEmpty) take(id, free.last);
++    }
+@@ -176,5 +175 @@ class Scheduler {
+-      if (by != null && m.date.year - by <= 17 && free.contains(Seat.kath)) {
+-        put(id, m, Seat.kath);
+-        free.remove(Seat.kath);
+-        rest.remove(id);
+-      }
++      if (by != null && m.date.year - by <= 17 && free.contains(Seat.kath)) take(id, Seat.kath);
+@@ -182,5 +177,2 @@ class Scheduler {
+-    for (final id in rest) {
+-      final seat = ageOrder.firstWhere(free.contains, orElse: () => Seat.altar1);
+-      if (seat == Seat.altar1) break;
+-      put(id, m, seat);
+-      free.remove(seat);
++    for (final id in [...rest]) {
++      if (free.isNotEmpty) take(id, free.first);
+diff --git a/lib/data/store.dart b/lib/data/store.dart
+index 9dd8170..e74f929 100644
+--- a/lib/data/store.dart
++++ b/lib/data/store.dart
+@@ -488,0 +489,60 @@ class Store extends ChangeNotifier {
++  int? _birthOf(String? v) {
++    if (v == null) return null;
++    if (!v.startsWith('n:')) return deacons[v]?.birthYear;
++    final n = normName(v.substring(2));
++    return deacons.values.where((d) => normName(d.name) == n).firstOrNull?.birthYear;
++  }
++
++  /// خانات المذبح بالترتيب اللي بتظهر بيه: الأكبر سنًا الأول. لو سن حد مش معروف بنسيب الترتيب زي ما هو.
++  List<Seat> altarOrder(Mass m, List<Seat> altars) {
++    final filled = altars.where((x) => m.seats[x] != null).toList();
++    if (filled.length < 2 || filled.any((x) => _birthOf(m.seats[x]) == null)) return altars;
++    filled.sort((a, b) => _birthOf(m.seats[a])!.compareTo(_birthOf(m.seats[b])!));
++    return [...filled, ...altars.where((x) => m.seats[x] == null)];
++  }
++
++  /// للمسئول قبل ما يحط اسم: خدم إيه قريب، وفيه قاعدة هتتكسر ولا لأ. (نص، تحذير؟)
++  List<(String, bool)> historyOf(String name, Mass m, Seat seat) {
++    final n = normName(name);
++    if (n.split(' ').length < 2) return const [];
++    final d = deacons.values.where((x) => normName(x.name) == n).firstOrNull;
++    final all = <(Mass, Seat)>[
++      for (final l in months.values)
++        for (final x in l)
++          for (final e in x.seats.entries)
++            if (e.value != null && !(x.id == m.id && e.key == seat) && normName(nameOf(e.value)) == n) (x, e.key),
++    ]..sort((a, b) => a.$1.id.compareTo(b.$1.id));
++    String at((Mass, Seat) x) => '${seatLabel[x.$2]} ${dayTitle(x.$1.date)}';
++    bool sameWeek(Mass x, int off) {
++      final w = weekStart(m.date);
++      return ymd(weekStart(x.date)) == ymd(DateTime(w.year, w.month, w.day + off * 7));
++    }
++
++    final out = <(String, bool)>[];
++    for (final x in all.where((x) => x.$1.id == m.id)) {
++      out.add(('موجود في نفس القداس: ${seatLabel[x.$2]}', true));
++    }
++    final week = all.where((x) => x.$1.id != m.id && sameWeek(x.$1, 0)).toList();
++    for (final x in week) {
++      out.add(('خلّي بالك: عليه خدمة نفس الأسبوع: ${at(x)}', true));
++    }
++    if (isAltar(seat)) {
++      for (final x in all.where((x) => isAltar(x.$2) && (sameWeek(x.$1, -1) || sameWeek(x.$1, 1)))) {
++        out.add(('مذبح أسبوعين ورا بعض: ${at(x)}', true));
++      }
++    }
++    if (m.date.weekday >= DateTime.friday) {
++      final same = all.where((x) => x.$1.monthKey == m.monthKey && x.$1.id != m.id && x.$1.date.weekday >= DateTime.friday && isAltar(x.$2) == isAltar(seat));
++      if (same.isNotEmpty) out.add(('خد ${isAltar(seat) ? 'مذبح' : 'قراءة'} قبل كده في جمعة/سبت/أحد الشهر ده: ${same.map(at).join('، ')}', true));
++    }
++    if (d != null && !Rules.allowed(d, serviceOf(seat))) out.add(('القواعد: مابيخدمش ${serviceLabel[serviceOf(seat)]}', true));
++    final before = all.where((x) => x.$1.date.isBefore(m.date)).toList();
++    final altar = before.where((x) => isAltar(x.$2)).lastOrNull;
++    final read = before.where((x) => !isAltar(x.$2)).lastOrNull;
++    out.add((altar == null ? 'آخر مذبح: مفيش في الجداول الموجودة' : 'آخر مذبح: ${dayTitle(altar.$1.date)}', false));
++    out.add((read == null ? 'آخر قراية: مفيش في الجداول الموجودة' : 'آخر قراية: ${at(read)}', false));
++    out.add(('خدماته في ${monthNames[m.date.month - 1]}: ${ar(all.where((x) => x.$1.monthKey == m.monthKey).length)}', false));
++    if (d == null) out.add(('مالوش حساب في البرنامج، فمش هيوصله إشعار', false));
++    return out;
++  }
++
+@@ -526,0 +587,7 @@ class Store extends ChangeNotifier {
++  /// رسالة الواتساب الثابتة، والشهر وآخر ميعاد بيتغيروا لوحدهم
++  String bookingMessage(String link) => 'سلام ونعمة 🙏\n'
++      'تم فتح حجز خدمة المذبح والقراءات لشهر ${monthTitle(bookingMonth)}.\n'
++      'برجاء اختيار القداسات التي يمكنكم الخدمة فيها من خلال الرابط:\n$link\n'
++      'آخر موعد للحجز: ${dayTitle(bookingCloses)}.\n'
++      'كنيسة الشهيد العظيم مارجرجس بالظاهر';
++
+diff --git a/lib/screens/others.dart b/lib/screens/others.dart
+index 4769116..d2d23aa 100644
+--- a/lib/screens/others.dart
++++ b/lib/screens/others.dart
+@@ -345,7 +345,16 @@ class _AdminScreenState extends State<AdminScreen> {
+-            TextButton(
+-              onPressed: () {
+-                Clipboard.setData(const ClipboardData(text: formLink));
+-                toast(context, 'اتنسخ اللينك ✓ ابعته في الواتساب');
+-              },
+-              child: const Text('انسخ'),
+-            ),
++            Column(children: [
++              TextButton(
++                onPressed: () {
++                  Clipboard.setData(ClipboardData(text: s.bookingMessage(formLink)));
++                  toast(context, 'اتنسخت الرسالة ✓ الصقها في الواتساب');
++                },
++                child: const Text('انسخ الرسالة'),
++              ),
++              TextButton(
++                onPressed: () {
++                  Clipboard.setData(const ClipboardData(text: formLink));
++                  toast(context, 'اتنسخ اللينك ✓ ابعته في الواتساب');
++                },
++                child: const Text('اللينك بس'),
++              ),
++            ]),
+diff --git a/lib/screens/schedule.dart b/lib/screens/schedule.dart
+index 7e996e1..b01d2f6 100644
+--- a/lib/screens/schedule.dart
++++ b/lib/screens/schedule.dart
+@@ -659,0 +660 @@ class _Grid extends StatelessWidget {
++    final s = Store.i;
+@@ -714 +715 @@ class _Grid extends StatelessWidget {
+-          child: Column(children: [for (final seat in altars) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
++          child: Column(children: [for (final seat in s.altarOrder(m, altars)) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
+@@ -865,0 +867,12 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
++        // قبل الحفظ: خدم إيه قريب، علشان محدش يتظلم
++        ValueListenableBuilder(
++          valueListenable: ctl,
++          builder: (_, v, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
++            for (final (text, warn) in s.historyOf(v.text, m, seat))
++              Padding(
++                padding: const EdgeInsets.only(top: 5),
++                child: Text('${warn ? '⚠️' : '•'} $text',
++                    style: TextStyle(color: warn ? C.red : C.muted, fontSize: 13, fontWeight: warn ? FontWeight.w700 : FontWeight.w500)),
++              ),
++          ]),
++        ),
