@@ -222,7 +222,7 @@ class _BookingScreenState extends State<BookingScreen> {
   bool _samePrefs(Map<String, Service> a, Map<String, Service> b) =>
       a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
-  String _short(Mass m) => '${dayNames[m.date.weekday]} ${ar(m.date.day)}${m.twoMasses ? (m.n == 1 ? ' · الأول' : ' · الثاني') : ''}';
+  String _short(Mass m) => '${dayNames[m.date.weekday]} ${ar(m.date.day)}${m.feast != null ? ' · ${m.title}' : m.twoMasses ? (m.n == 1 ? ' · الأول' : ' · الثاني') : ''}';
 
   Widget _chip(String t, bool on, VoidCallback f, {bool big = false}) => GestureDetector(
         onTap: f,
@@ -304,7 +304,7 @@ class _BookingScreenState extends State<BookingScreen> {
             Expanded(
               child: Text.rich(TextSpan(children: [
                 TextSpan(text: '${dayNames[m.date.weekday]} ${ar(m.date.day)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
-                if (m.twoMasses) TextSpan(text: m.n == 1 ? '  القداس الأول' : '  القداس الثاني', style: const TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 12)),
+                if (m.twoMasses || m.feast != null) TextSpan(text: '  ${m.title}', style: const TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 12)),
               ])),
             ),
             if (on && opts.length > 1)

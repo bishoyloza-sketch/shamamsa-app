@@ -6,6 +6,7 @@ import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'person.dart';
 
 class ScheduleScreen extends StatefulWidget {
   final VoidCallback onBell;
@@ -329,7 +330,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       // كل الأسبوع لازم يدخل في الشاشة: نحسب ارتفاع السطر من المساحة المتاحة
       const headH = 34.0, gap = 8.0, bottom = 48.0;
       final avail = box.maxHeight - bottom - groups.length * (headH + gap + 2);
-      final rows = groups.fold<int>(0, (a, g) => a + 4 + _Grid.altarSeats(g, false).length);
+      final rows = groups.fold<int>(0, (a, g) => a + _Grid.readingSeats(g, false).length + _Grid.altarSeats(g, false).length);
       final rowH = (avail / rows).clamp(17.0, 30.0);
       final font = (rowH * .55).clamp(10.0, 13.0);
       return SingleChildScrollView(
@@ -514,7 +515,7 @@ Future<void> withdrawFlow(BuildContext context, Mass m, Seat seat, VoidCallback 
   if (!ok) return;
   Store.i.withdraw(m, seat);
   done();
-  if (context.mounted) toast(context, seat == Seat.altar4 ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
+  if (context.mounted) toast(context, isExtra(seat) ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
 }
 
 /// كارت القداس: خدام المذبح والقراءات، مع أزرار اعتذار وحجز المكان الفاضي.
@@ -645,21 +646,29 @@ class _Grid extends StatelessWidget {
   final VoidCallback onChange;
   const _Grid({required this.masses, this.slots, required this.rowH, required this.font, required this.labelW, required this.showDay, this.headH = 40, this.short = false, this.onOpenDay, required this.onChange});
 
-  static const readings = [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis];
+  /// إنجيل القداس بيظهر لو مكتوب فيه حد، أو للمسئول في صفحة اليوم علشان يكتبه
+  static List<Seat> readingSeats(List<Mass> ms, bool canAdd) =>
+      [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis, if (canAdd || ms.any((m) => m.seats[Seat.injil] != null)) Seat.injil];
 
-  /// ٣ خدام مذبح، والرابع بيظهر لو متحط فيه حد، أو للمسئول في صفحة اليوم علشان يضيفه
+  /// أول خانة زيادة فاضية: اللي بيظهر فيها «إضافة خادم»
+  static Seat? nextExtra(Mass m) => extraAltars.where((x) => m.seats[x] == null).firstOrNull;
+
+  /// ٣ خدام مذبح، والزيادة بتظهر لو متحط فيها حد، وللمسئول سطر زيادة في صفحة اليوم علشان يضيف براحته
   static List<Seat> altarSeats(List<Mass> ms, bool canAdd) => [
         Seat.altar1,
         Seat.altar2,
         Seat.altar3,
-        if (canAdd || ms.any((m) => m.seats[Seat.altar4] != null)) Seat.altar4,
+        for (final x in extraAltars)
+          if (ms.any((m) => m.seats[x] != null || (canAdd && m.special == null && nextExtra(m) == x))) x,
       ];
 
   @override
   Widget build(BuildContext context) {
     final s = Store.i;
     final n = slots ?? masses.length;
-    final altars = altarSeats(masses, onOpenDay == null && Store.i.me?.isAdmin == true && masses.any((m) => m.special == null));
+    final canAdd = onOpenDay == null && s.me?.isAdmin == true && masses.any((m) => m.special == null);
+    final altars = altarSeats(masses, canAdd);
+    final readings = readingSeats(masses, canAdd);
     final rows = altars.length + readings.length;
     final cols = [for (var i = 0; i < n; i++) i < masses.length ? masses[i] : null];
     final labelStyle = TextStyle(color: _T.label, fontWeight: FontWeight.w700, fontSize: font * .9);
@@ -683,14 +692,14 @@ class _Grid extends StatelessWidget {
           child: m == null
               ? null
               : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text.rich(
+                  FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
                     TextSpan(children: [
-                      TextSpan(text: showDay ? dayNames[m.date.weekday] : (m.special ?? m.title)),
+                      TextSpan(text: showDay ? (m.feast ?? dayNames[m.date.weekday]) : (m.special ?? m.title)),
                       if (showDay && m.twoMasses) TextSpan(text: m.n == 1 ? ' الأول' : ' الثاني', style: TextStyle(color: C.gold, fontSize: font * .8)),
                     ]),
                     maxLines: 1,
                     style: TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: font * 1.1, height: 1.2),
-                  ),
+                  )),
                   if (showDay) Text('${ar(m.date.day)} ${monthNames[m.date.month - 1]}', style: TextStyle(color: C.muted, fontSize: font * .82, height: 1.15)),
                 ]),
         ),
@@ -756,12 +765,12 @@ class _Grid extends StatelessWidget {
   Widget _cell(BuildContext context, Mass m, Seat seat, bool exists) {
     final s = Store.i;
     if (!exists) {
-      if (seat == Seat.altar4 && s.me?.isAdmin == true && onOpenDay == null) {
+      if (s.me?.isAdmin == true && onOpenDay == null && m.special == null && (seat == Seat.injil || seat == nextExtra(m))) {
         return InkWell(
           onTap: () => adminSeatSheet(context, m, seat, onChange),
           child: SizedBox(
             height: rowH,
-            child: Center(child: Text('＋ خادم رابع', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
+            child: Center(child: Text(seat == Seat.injil ? '＋ اكتب القارئ' : '＋ إضافة خادم', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
           ),
         );
       }
@@ -816,6 +825,8 @@ class _Grid extends StatelessWidget {
     final full = s.nameOf(id);
     final shown = short ? full.split(RegExp(r'\s+')).take(2).join(' ') : full;
     return InkWell(
+      // ضغطة طويلة: بيانات الشماس (للمسئول)
+      onLongPress: admin && seat != Seat.injil ? () => openPerson(context, full) : null,
       onTap: () {
         if (admin) {
           adminSeatSheet(context, m, seat, onChange);
@@ -863,7 +874,18 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
         const SizedBox(height: 10),
         Text(cur == null ? 'الخانة فاضية' : 'دلوقتي: ${s.nameOf(cur)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const SizedBox(height: 12),
-        NameField(controller: ctl, pool: () => s.allNames, label: 'حط حد بداله (اكتب الاسم)', autofocus: true),
+        NameField(controller: ctl, pool: () => s.allNames, label: seat == Seat.injil ? 'اسم الشماس، أو أبونا، أو الآباء' : 'حط حد بداله (اكتب الاسم)', autofocus: true),
+        if (seat == Seat.injil)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 8, children: [
+              for (final t in ['الآباء', 'أبونا '])
+                ActionChip(
+                  label: Text(t.trim()),
+                  onPressed: () => ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length)),
+                ),
+            ]),
+          ),
         // قبل الحفظ: خدم إيه قريب، علشان محدش يتظلم
         ValueListenableBuilder(
           valueListenable: ctl,
@@ -879,7 +901,8 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
         const SizedBox(height: 12),
         FilledButton(
           onPressed: () {
-            if (ctl.text.trim().split(RegExp(r'\s+')).length < 2) return;
+            // في الخانات الزيادة ينفع اسم واحد («الآباء» أو طفل)
+            if (ctl.text.trim().split(RegExp(r'\s+')).length < 2 && !(isExtra(seat) && ctl.text.trim().length > 1)) return;
             s.adminSetSeat(m, seat, ctl.text);
             Navigator.pop(c);
             done();
@@ -887,6 +910,15 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
           },
           child: const Text('حفظ البديل'),
         ),
+        if (cur != null && seat != Seat.injil)
+          TextButton.icon(
+            onPressed: () {
+              Navigator.pop(c);
+              openPerson(context, s.nameOf(cur));
+            },
+            icon: const Icon(Icons.badge_outlined, size: 18, color: C.wine),
+            label: Text('بيانات ${s.nameOf(cur).split(' ').take(2).join(' ')}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w700)),
+          ),
         if (cur != null)
           TextButton(
             onPressed: () {

@@ -5,6 +5,7 @@ import '../data/store.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'person.dart';
 
 /// للمسئول: كشف الشمامسة + حصر الحضور والخدمة بالشهر أو بالسنة
 class RosterScreen extends StatefulWidget {
@@ -94,7 +95,8 @@ class _RosterScreenState extends State<RosterScreen> {
     final list = s.deacons.values.where((d) => d.status == Status.approved && (text.isEmpty || normName(d.name).contains(text))).toList()
       ..sort((a, b) => a.name.compareTo(b.name));
     final registered = {for (final d in s.deacons.values) normName(d.name)};
-    final notReg = s.rosterNames.where((n) => !registered.contains(normName(n)) && (text.isEmpty || normName(n).contains(text))).toList();
+    final seen = <String>{};
+    final notReg = s.allNames.where((n) => !registered.contains(normName(n)) && seen.add(normName(n)) && (text.isEmpty || normName(n).contains(text))).toList()..sort();
     final periods = [...monthKeys, ...years];
     return Scaffold(
       appBar: const WineHeader(title: 'كشف الشمامسة والحضور'),
@@ -149,12 +151,15 @@ class _RosterScreenState extends State<RosterScreen> {
               const SizedBox(height: 14),
               ExpansionTile(
                 tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-                title: Text('في الكشف ولسه ماسجلوش في البرنامج (${ar(notReg.length)})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                title: Text('لسه ماسجلوش في البرنامج: دوس على الاسم تكتب بياناته (${ar(notReg.length)})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
                 children: [
                   for (final n in notReg)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), child: Text(n, style: const TextStyle(fontSize: 13.5))),
+                    ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      title: Text(n, style: const TextStyle(fontSize: 13.5)),
+                      trailing: s.personOf(n)?.phone.isNotEmpty == true ? Text(s.personOf(n)!.phone, style: const TextStyle(color: C.muted)) : const Icon(Icons.edit_outlined, size: 18, color: C.gold),
+                      onTap: () => openPerson(context, n, () => setState(() {})),
                     ),
                 ],
               ),
@@ -219,7 +224,17 @@ class _RosterScreenState extends State<RosterScreen> {
           if ((d.address ?? '').isNotEmpty) Text('📍 ${d.address}', style: const TextStyle(color: C.muted)),
           Text('بيخدم في: ${d.services.map((x) => serviceLabel[x]).join('، ')}', style: const TextStyle(color: C.muted)),
           if (fam.isNotEmpty) Text('العيلة: ${fam.map((x) => x.name).join('، ')}', style: const TextStyle(color: C.muted)),
-          const SizedBox(height: 12),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.pop(c);
+                openPerson(context, d.name, () => setState(() {}));
+              },
+              icon: const Icon(Icons.badge_outlined, size: 18),
+              label: const Text('بيانات الشماس'),
+            ),
+          ),
           Text(_periodLabel(period), style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           Row(children: [
