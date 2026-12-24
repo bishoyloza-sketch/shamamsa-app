@@ -1,0 +1,61 @@
+name: Web
+# بناء نسخة الويب (اللي البرنامج على الموبايل بيفتحها) ونشرها على Firebase.
+# فروع claude/** : بيطبّق ملف التعديل .claude/update.patch ويبني نسخة للتجربة بس، من غير نشر.
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'lib/**'
+      - 'web/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.claude/update.patch'
+  workflow_dispatch:
+permissions:
+  contents: write
+  id-token: write
+concurrency: web-${{ github.ref }}
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Apply patch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          if [ -f .claude/update.patch ]; then
+            sha256sum .claude/update.patch
+            git apply --unidiff-zero .claude/update.patch
+            git rm -qf .claude/update.patch
+            git add -A
+            git -c user.name=claude -c user.email=noreply@anthropic.com commit -qm "Apply update"
+          fi
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Build
+        run: |
+          STAMP=$(date +%s)
+          flutter build web --release --no-web-resources-cdn --dart-define=STAMP=$STAMP
+          echo -n $STAMP > build/web/stamp.txt
+      - name: Save branch and preview
+        if: github.ref != 'refs/heads/main'
+        run: |
+          git push origin "HEAD:${GITHUB_REF}"
+          cp -r build/web /tmp/preview && cd /tmp/preview
+          git init -q -b web-preview && git add -A -f
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm preview
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" web-preview
+      - name: Google sign-in (no stored keys)
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_ACCOUNT != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.DEPLOY_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_ACCOUNT }}
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && vars.DEPLOY_ACCOUNT != ''
+        run: npx -y firebase-tools@14 deploy --only hosting --project shamamsa-zaher --non-interactive
