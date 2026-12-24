@@ -692,14 +692,14 @@ class _Grid extends StatelessWidget {
           child: m == null
               ? null
               : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Text.rich(
+                  FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
                     TextSpan(children: [
                       TextSpan(text: showDay ? (m.feast ?? dayNames[m.date.weekday]) : (m.special ?? m.title)),
                       if (showDay && m.twoMasses) TextSpan(text: m.n == 1 ? ' الأول' : ' الثاني', style: TextStyle(color: C.gold, fontSize: font * .8)),
                     ]),
                     maxLines: 1,
                     style: TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: font * 1.1, height: 1.2),
-                  ),
+                  )),
                   if (showDay) Text('${ar(m.date.day)} ${monthNames[m.date.month - 1]}', style: TextStyle(color: C.muted, fontSize: font * .82, height: 1.15)),
                 ]),
         ),

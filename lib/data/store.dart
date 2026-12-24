@@ -553,7 +553,7 @@ class Store extends ChangeNotifier {
       for (final l in months.values)
         for (final x in l)
           for (final e in x.seats.entries)
-            if (e.value != null && !(x.id == m.id && e.key == seat) && normName(nameOf(e.value)) == n) (x, e.key),
+            if (e.value != null && !(x.id == m.id && e.key == seat) && sameName(nameOf(e.value), n)) (x, e.key),
     ]..sort((a, b) => a.$1.id.compareTo(b.$1.id));
     String at((Mass, Seat) x) => '${seatLabel[x.$2]} ${dayTitle(x.$1.date)}';
     bool sameWeek(Mass x, int off) {

@@ -65,12 +65,11 @@ class _PersonScreenState extends State<PersonScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final n = normName(widget.name);
     final served = <(Mass, Seat)>[
       for (final l in s.months.values)
         for (final m in l)
           for (final e in m.seats.entries)
-            if (e.value != null && normName(s.nameOf(e.value)) == n) (m, e.key),
+            if (e.value != null && sameName(s.nameOf(e.value), widget.name)) (m, e.key),
     ]..sort((a, b) => b.$1.id.compareTo(a.$1.id));
     Widget field(TextEditingController c, String label, {TextInputType? type, int lines = 1}) => Padding(
           padding: const EdgeInsets.only(bottom: 12),

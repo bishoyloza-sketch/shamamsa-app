@@ -11,6 +11,14 @@ String normName(String s) => s
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
+/// نفس الشخص حتى لو اسمه مكتوب ثلاثي مرة ورباعي مرة: «عاطف فريد جبران» و«عاطف فريد جبران عطالله».
+bool sameName(String a, String b) {
+  final x = normName(a), y = normName(b);
+  if (x == y) return true;
+  final (s, l) = x.length < y.length ? (x, y) : (y, x);
+  return s.split(' ').length >= 3 && l.startsWith('$s ');
+}
+
 /// اقتراح أسامي: اللي بيبدأ بالكلام المكتوب كلمة كلمة (آخر كلمة ممكن تكون ناقصة).
 List<String> suggestNames(String typed, Iterable<String> pool, {int max = 8}) {
   final t = normName(typed);
