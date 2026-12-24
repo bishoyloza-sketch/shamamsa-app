@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../models.dart';
+import 'readings.dart';
 import 'rules.dart';
 
 /// توزيع الشمامسة على قداسات الشهر من الحجوزات.
@@ -89,9 +90,10 @@ class Scheduler {
       if (s == Service.altar) {
         final ws = altarWeeks[id] ?? {};
         if (ws.contains(w) || ws.contains(w - 1) || ws.contains(w + 1)) return false; // مذبح مرة في الأسبوع ومش أسبوعين ورا بعض
-        if (weekend(m.date) ? (weekendAltar[id] ?? 0) >= 2 : (midAltar[id] ?? 0) >= 3) return false;
+        if (weekend(m.date) ? (weekendAltar[id] ?? 0) >= 1 : (midAltar[id] ?? 0) >= 3) return false;
       } else {
-        if (weekend(m.date) ? (weekendRead[id] ?? 0) >= 2 : (midRead[id] ?? 0) >= 3) return false;
+        // الجمعة والسبت والأحد: مرة مذبح ومرة قراءات بس في الشهر كله
+        if (weekend(m.date) ? (weekendRead[id] ?? 0) >= 1 : (midRead[id] ?? 0) >= 3) return false;
       }
       return true;
     }
@@ -121,11 +123,13 @@ class Scheduler {
       final used = <String>{};
 
       // المذبح
-      for (final seat in seats.where(isAltar)) {
-        final c = pool.where((id) => !used.contains(id) && canServe(id, m, Service.altar)).toList();
-        if (c.isEmpty) break;
-        used.add(c.first);
-        put(c.first, m, seat);
+      final altarSeats = seats.where(isAltar).toList();
+      final servers = pool.where((id) => canServe(id, m, Service.altar)).take(altarSeats.length).toList()
+        // الأكبر سنًا الأول، واللي سنه مش معروف في الآخر
+        ..sort((a, b) => (deacons[a]!.birthYear ?? 3000).compareTo(deacons[b]!.birthYear ?? 3000));
+      for (var i = 0; i < servers.length; i++) {
+        used.add(servers[i]);
+        put(servers[i], m, altarSeats[i]);
       }
       // إنجيل باكر
       if (seats.contains(Seat.bakr)) {
@@ -135,7 +139,7 @@ class Scheduler {
           put(c.first, m, Seat.bakr);
         }
       }
-      // القراءات: نختار القراء وبعدين نرتبهم بالسن
+      // القراءات: نختار القراء وبعدين نوزعهم على القراءات بالطول
       final readSeats = seats.where((s) => s == Seat.boulos || s == Seat.praxis || s == Seat.kath).toList();
       final readers = <String>[];
       for (final id in pool) {
@@ -144,46 +148,34 @@ class Scheduler {
         readers.add(id);
         used.add(id);
       }
-      _placeReaders(m, readSeats, readers, put);
+      _placeReaders(m, readers, put);
     }
     return out;
   }
 
-  /// الأكبر سنًا البولس، وبعده الإبركسيس، والأصغر الكاثوليكون. الطلبات الخاصة ليها الأولوية.
-  void _placeReaders(Mass m, List<Seat> readSeats, List<String> readers, void Function(String, Mass, Seat) put) {
-    final free = [...readSeats];
-    final rest = <String>[];
-    for (final id in readers) {
-      final only = Rules.onlySeat(deacons[id]!);
-      if (only != null && free.contains(only)) {
-        put(id, m, only);
-        free.remove(only);
-      } else if (only == null) {
-        rest.add(id);
-      }
-    }
-    for (final id in [...rest]) {
-      if (!Rules.takesBoulos(deacons[id]!) || !free.contains(Seat.boulos)) continue;
-      put(id, m, Seat.boulos);
-      free.remove(Seat.boulos);
+  /// القراءات بالطول مش بالسن: عاطف فريد الأطول، وثروت رمزي الأقصر، والباقي بترتيب الأولوية.
+  void _placeReaders(Mass m, List<String> readers, void Function(String, Mass, Seat) put) {
+    final free = Readings.longestFirst(m);
+    final rest = [...readers];
+    void take(String id, Seat seat) {
+      put(id, m, seat);
+      free.remove(seat);
       rest.remove(id);
     }
-    rest.sort((a, b) => (deacons[a]!.birthYear ?? 3000).compareTo(deacons[b]!.birthYear ?? 3000));
-    const ageOrder = [Seat.boulos, Seat.praxis, Seat.kath];
+
+    for (final id in readers.where((x) => Rules.takesLongest(deacons[x]!))) {
+      if (free.isNotEmpty) take(id, free.first);
+    }
+    for (final id in readers.where((x) => Rules.takesShortest(deacons[x]!))) {
+      if (free.isNotEmpty) take(id, free.last);
+    }
     // الصغير (١٧ سنة أو أقل) بياخد الكاثوليكون
     for (final id in [...rest]) {
       final by = deacons[id]!.birthYear;
-      if (by != null && m.date.year - by <= 17 && free.contains(Seat.kath)) {
-        put(id, m, Seat.kath);
-        free.remove(Seat.kath);
-        rest.remove(id);
-      }
+      if (by != null && m.date.year - by <= 17 && free.contains(Seat.kath)) take(id, Seat.kath);
     }
-    for (final id in rest) {
-      final seat = ageOrder.firstWhere(free.contains, orElse: () => Seat.altar1);
-      if (seat == Seat.altar1) break;
-      put(id, m, seat);
-      free.remove(seat);
+    for (final id in [...rest]) {
+      if (free.isNotEmpty) take(id, free.first);
     }
   }
 }

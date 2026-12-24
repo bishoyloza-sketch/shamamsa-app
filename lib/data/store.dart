@@ -486,6 +486,66 @@ class Store extends ChangeNotifier {
     return out;
   }
 
+  int? _birthOf(String? v) {
+    if (v == null) return null;
+    if (!v.startsWith('n:')) return deacons[v]?.birthYear;
+    final n = normName(v.substring(2));
+    return deacons.values.where((d) => normName(d.name) == n).firstOrNull?.birthYear;
+  }
+
+  /// خانات المذبح بالترتيب اللي بتظهر بيه: الأكبر سنًا الأول. لو سن حد مش معروف بنسيب الترتيب زي ما هو.
+  List<Seat> altarOrder(Mass m, List<Seat> altars) {
+    final filled = altars.where((x) => m.seats[x] != null).toList();
+    if (filled.length < 2 || filled.any((x) => _birthOf(m.seats[x]) == null)) return altars;
+    filled.sort((a, b) => _birthOf(m.seats[a])!.compareTo(_birthOf(m.seats[b])!));
+    return [...filled, ...altars.where((x) => m.seats[x] == null)];
+  }
+
+  /// للمسئول قبل ما يحط اسم: خدم إيه قريب، وفيه قاعدة هتتكسر ولا لأ. (نص، تحذير؟)
+  List<(String, bool)> historyOf(String name, Mass m, Seat seat) {
+    final n = normName(name);
+    if (n.split(' ').length < 2) return const [];
+    final d = deacons.values.where((x) => normName(x.name) == n).firstOrNull;
+    final all = <(Mass, Seat)>[
+      for (final l in months.values)
+        for (final x in l)
+          for (final e in x.seats.entries)
+            if (e.value != null && !(x.id == m.id && e.key == seat) && normName(nameOf(e.value)) == n) (x, e.key),
+    ]..sort((a, b) => a.$1.id.compareTo(b.$1.id));
+    String at((Mass, Seat) x) => '${seatLabel[x.$2]} ${dayTitle(x.$1.date)}';
+    bool sameWeek(Mass x, int off) {
+      final w = weekStart(m.date);
+      return ymd(weekStart(x.date)) == ymd(DateTime(w.year, w.month, w.day + off * 7));
+    }
+
+    final out = <(String, bool)>[];
+    for (final x in all.where((x) => x.$1.id == m.id)) {
+      out.add(('موجود في نفس القداس: ${seatLabel[x.$2]}', true));
+    }
+    final week = all.where((x) => x.$1.id != m.id && sameWeek(x.$1, 0)).toList();
+    for (final x in week) {
+      out.add(('خلّي بالك: عليه خدمة نفس الأسبوع: ${at(x)}', true));
+    }
+    if (isAltar(seat)) {
+      for (final x in all.where((x) => isAltar(x.$2) && (sameWeek(x.$1, -1) || sameWeek(x.$1, 1)))) {
+        out.add(('مذبح أسبوعين ورا بعض: ${at(x)}', true));
+      }
+    }
+    if (m.date.weekday >= DateTime.friday) {
+      final same = all.where((x) => x.$1.monthKey == m.monthKey && x.$1.id != m.id && x.$1.date.weekday >= DateTime.friday && isAltar(x.$2) == isAltar(seat));
+      if (same.isNotEmpty) out.add(('خد ${isAltar(seat) ? 'مذبح' : 'قراءة'} قبل كده في جمعة/سبت/أحد الشهر ده: ${same.map(at).join('، ')}', true));
+    }
+    if (d != null && !Rules.allowed(d, serviceOf(seat))) out.add(('القواعد: مابيخدمش ${serviceLabel[serviceOf(seat)]}', true));
+    final before = all.where((x) => x.$1.date.isBefore(m.date)).toList();
+    final altar = before.where((x) => isAltar(x.$2)).lastOrNull;
+    final read = before.where((x) => !isAltar(x.$2)).lastOrNull;
+    out.add((altar == null ? 'آخر مذبح: مفيش في الجداول الموجودة' : 'آخر مذبح: ${dayTitle(altar.$1.date)}', false));
+    out.add((read == null ? 'آخر قراية: مفيش في الجداول الموجودة' : 'آخر قراية: ${at(read)}', false));
+    out.add(('خدماته في ${monthNames[m.date.month - 1]}: ${ar(all.where((x) => x.$1.monthKey == m.monthKey).length)}', false));
+    if (d == null) out.add(('مالوش حساب في البرنامج، فمش هيوصله إشعار', false));
+    return out;
+  }
+
   /// اعتذار: المكان بيفضى وبيروح إشعار للكل
   void withdraw(Mass m, Seat seat) {
     m.seats[seat] = null;
@@ -523,6 +583,13 @@ class Store extends ChangeNotifier {
   }
 
   // ---------------- الحجز ----------------
+
+  /// رسالة الواتساب الثابتة، والشهر وآخر ميعاد بيتغيروا لوحدهم
+  String bookingMessage(String link) => 'سلام ونعمة 🙏\n'
+      'تم فتح حجز خدمة المذبح والقراءات لشهر ${monthTitle(bookingMonth)}.\n'
+      'برجاء اختيار القداسات التي يمكنكم الخدمة فيها من خلال الرابط:\n$link\n'
+      'آخر موعد للحجز: ${dayTitle(bookingCloses)}.\n'
+      'كنيسة الشهيد العظيم مارجرجس بالظاهر';
 
   Booking? myBooking([String? month]) => bookings[month ?? bookingMonth]?[meId];
 
