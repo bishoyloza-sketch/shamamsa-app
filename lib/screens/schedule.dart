@@ -657,6 +657,7 @@ class _Grid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = Store.i;
     final n = slots ?? masses.length;
     final altars = altarSeats(masses, onOpenDay == null && Store.i.me?.isAdmin == true && masses.any((m) => m.special == null));
     final rows = altars.length + readings.length;
@@ -711,7 +712,7 @@ class _Grid extends StatelessWidget {
         final open = m.openSeats;
         cells.add(Container(
           decoration: const BoxDecoration(color: _T.altar, border: Border(top: BorderSide(color: _T.ruleStrong))),
-          child: Column(children: [for (final seat in altars) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
+          child: Column(children: [for (final seat in s.altarOrder(m, altars)) _cell(context, m, seat, open.contains(seat) || m.seats[seat] != null)]),
         ));
         for (var i = 0; i < readings.length; i++) {
           cells.add(Container(
@@ -863,6 +864,18 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
         Text(cur == null ? 'الخانة فاضية' : 'دلوقتي: ${s.nameOf(cur)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
         const SizedBox(height: 12),
         NameField(controller: ctl, pool: () => s.allNames, label: 'حط حد بداله (اكتب الاسم)', autofocus: true),
+        // قبل الحفظ: خدم إيه قريب، علشان محدش يتظلم
+        ValueListenableBuilder(
+          valueListenable: ctl,
+          builder: (_, v, _) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final (text, warn) in s.historyOf(v.text, m, seat))
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Text('${warn ? '⚠️' : '•'} $text',
+                    style: TextStyle(color: warn ? C.red : C.muted, fontSize: 13, fontWeight: warn ? FontWeight.w700 : FontWeight.w500)),
+              ),
+          ]),
+        ),
         const SizedBox(height: 12),
         FilledButton(
           onPressed: () {

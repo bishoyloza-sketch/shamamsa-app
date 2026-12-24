@@ -342,13 +342,22 @@ class _AdminScreenState extends State<AdminScreen> {
                 Text('للي مش بيستخدم البرنامج. الحجزين بيتجمعوا في نفس الجدول.', style: TextStyle(color: C.muted, fontSize: 12)),
               ]),
             ),
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(const ClipboardData(text: formLink));
-                toast(context, 'اتنسخ اللينك ✓ ابعته في الواتساب');
-              },
-              child: const Text('انسخ'),
-            ),
+            Column(children: [
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: s.bookingMessage(formLink)));
+                  toast(context, 'اتنسخت الرسالة ✓ الصقها في الواتساب');
+                },
+                child: const Text('انسخ الرسالة'),
+              ),
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(const ClipboardData(text: formLink));
+                  toast(context, 'اتنسخ اللينك ✓ ابعته في الواتساب');
+                },
+                child: const Text('اللينك بس'),
+              ),
+            ]),
           ]),
         ),
         const SizedBox(height: 6),
