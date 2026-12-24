@@ -18,6 +18,7 @@ import 'store.dart';
 ///   months/{YYYY-MM}  {masses: {massId: {date, n, special, seats: {altar1: id أو "n:الاسم"}}}}
 ///   drafts/{YYYY-MM}  مسودة التوزيع قبل النشر (للمسئول)
 ///   bookings/{YYYY-MM}_{id}
+///   people/{الاسم}    بيانات الشماس اللي بيكتبها المسئول (للمسئول بس)
 ///   notes/{auto}      الإشعارات جوه التطبيق
 ///   config/app        {liveMonth, bookingMonth, bookingOpen, bookingCloses}
 class Live {
@@ -329,6 +330,12 @@ class Live {
       s.changed();
     }));
     if (me.isAdmin) {
+      _subs.add(_db.collection('people').snapshots().listen((q) {
+        s.people
+          ..clear()
+          ..addAll({for (final d in q.docs) d.id: Person.of(d.data())});
+        s.changed();
+      }, onError: (Object e) => debugPrint('people: $e')));
       _subs.add(_db.collection('drafts').snapshots().listen((q) {
         s.drafts.clear();
         for (final d in q.docs) {
@@ -377,6 +384,7 @@ class Live {
     s.deacons.clear();
     s.months.clear();
     s.drafts.clear();
+    s.people.clear();
     s.bookings.clear();
     s.notes.clear();
     s.meId = null;
@@ -500,6 +508,9 @@ class Live {
       return const [];
     }
   }
+
+  Future<void> savePerson(String key, Map<String, Object?> data) =>
+      _db.doc('people/$key').set({...data, 'updatedAt': FieldValue.serverTimestamp()});
 
   Future<void> deleteUser(String id) => _db.doc('users/$id').delete();
 

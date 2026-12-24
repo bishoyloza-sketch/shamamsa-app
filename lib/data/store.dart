@@ -65,8 +65,46 @@ class Store extends ChangeNotifier {
         for (final ms in months.values)
           for (final m in ms)
             for (final v in m.seats.values)
-              if (v != null && v.startsWith('n:')) v.substring(2),
+              if (v != null && v.startsWith('n:') && !_fathers(v)) v.substring(2),
+        for (final p in people.values) p.name,
       };
+
+  /// «الآباء» أو «أبونا فلان» في إنجيل القداس: مش اسم شماس
+  static bool _fathers(String v) => RegExp('^n:(الآباء|الاباء|أبونا|ابونا|القس|القمص)').hasMatch(v);
+
+  // ---------------- بيانات الشمامسة (للمسئول) ----------------
+  final Map<String, Person> people = {}; // الاسم بعد التوحيد -> البيانات
+
+  Deacon? accountOf(String name) {
+    final n = normName(name);
+    return deacons.values.where((d) => normName(d.name) == n).firstOrNull;
+  }
+
+  /// بالاسم، ولو الشماس سجّل باسم مكتوب بطريقة تانية بنعرفه من رقم الموبايل
+  Person? personOf(String name) {
+    final p = people[normName(name)];
+    if (p != null) return p;
+    final ph = accountOf(name)?.phone ?? '';
+    return ph.isEmpty ? null : people.values.where((x) => x.phone == ph).firstOrNull;
+  }
+
+  /// بترجع رسالة لو فيه غلط
+  String? savePerson(Person p) {
+    final ph = p.phone.trim().isEmpty ? '' : _cleanPhone(p.phone);
+    if (ph.isNotEmpty && !RegExp(r'^01[0125][0-9]{8}$').hasMatch(ph)) return 'رقم الموبايل لازم يبقى ١١ رقم ويبدأ بـ 01';
+    final old = personOf(p.name);
+    final v = Person(name: old?.name ?? p.name.trim(), phone: ph, birthDate: p.birthDate, rank: p.rank.trim(), father: p.father.trim(), address: p.address.trim(), notes: p.notes.trim());
+    people[normName(v.name)] = v;
+    if (live) Live.i.savePerson(normName(v.name), v.json);
+    // سنة الميلاد بتتظبط في حسابه كمان، لأن ترتيب المذبح بيعتمد عليها
+    final d = accountOf(p.name), by = int.tryParse(v.birthDate.split('-').first);
+    if (d != null && by != null && d.birthYear != by) {
+      d.birthYear = by;
+      if (live) Live.i.setUser(d.id, {'birthYear': by});
+    }
+    notifyListeners();
+    return null;
+  }
 
   // ---------------- الحضور بالـ GPS ----------------
   double? churchLat, churchLng;
@@ -107,6 +145,8 @@ class Store extends ChangeNotifier {
   (DateTime, DateTime) massWindow(Mass m) {
     final d = m.date;
     DateTime at(int h, int min) => DateTime(d.year, d.month, d.day, h, min);
+    final f = m.feast;
+    if (f != null) return f.startsWith('برامون') ? (at(5, 30), at(17, 0)) : (at(0, 0).subtract(const Duration(hours: 7)), at(12, 0));
     final two = m.twoMasses;
     if (two && m.n == 1) return (at(5, 30), at(9, 0));
     if (two && m.n == 2) return (at(8, 0), at(11, 30));
@@ -117,8 +157,11 @@ class Store extends ChangeNotifier {
   Future<void> checkAttendance() async {
     if (!live || me == null || me!.status != Status.approved || churchLat == null) return;
     final now = DateTime.now();
-    final today = massesOn(now).where((m) {
+    // قداس العيد بالليل، فبنبص على بكرة كمان. ولو العيد قداسين بنسجل اللي هو فيه بس.
+    final today = [...massesOn(now), ...massesOn(DateTime(now.year, now.month, now.day + 1))].where((m) {
       final w = massWindow(m);
+      if (m.feast != null && m.twoMasses && m.n == 2 && !m.seats.values.any((v) => isMe(v))) return false;
+      if (m.feast != null && m.twoMasses && m.n == 1 && massesOn(m.date).any((x) => x.n == 2 && x.seats.values.any((v) => isMe(v))) && !m.seats.values.any((v) => isMe(v))) return false;
       return now.isAfter(w.$1) && now.isBefore(w.$2) && !_attendedLocal.contains(m.id);
     }).toList();
     if (today.isEmpty) return;
@@ -504,7 +547,7 @@ class Store extends ChangeNotifier {
   /// للمسئول قبل ما يحط اسم: خدم إيه قريب، وفيه قاعدة هتتكسر ولا لأ. (نص، تحذير؟)
   List<(String, bool)> historyOf(String name, Mass m, Seat seat) {
     final n = normName(name);
-    if (n.split(' ').length < 2) return const [];
+    if (n.split(' ').length < 2 || _fathers('n:$name')) return const [];
     final d = deacons.values.where((x) => normName(x.name) == n).firstOrNull;
     final all = <(Mass, Seat)>[
       for (final l in months.values)
@@ -550,9 +593,9 @@ class Store extends ChangeNotifier {
   void withdraw(Mass m, Seat seat) {
     m.seats[seat] = null;
     if (live) Live.i.setSeat(m, seat, null);
-    if (seat == Seat.altar4) {
-      // الخادم الرابع اختياري: المكان بيختفي، والمسئول بس اللي يعرف
-      _note('admin', 'اعتذار الخادم الرابع', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
+    if (isExtra(seat)) {
+      // مكان زيادة: بيختفي، والمسئول بس اللي يعرف
+      _note('admin', 'اعتذار عن ${seatLabel[seat]}', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
     } else {
       _note(null, 'في مكان فاضي ✋', '${dayTitle(m.date)} · ${m.title} · ${seatLabel[seat]} فاضي بعد اعتذار. حد يقدر يخدم؟',
           NoteKind.openSlot, DateTime.now(), massId: m.id, seat: seat);

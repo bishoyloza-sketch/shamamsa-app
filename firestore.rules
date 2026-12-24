@@ -37,6 +37,11 @@ service cloud.firestore {
       allow update: if approved() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['masses']);
     }
 
+    // بيانات الشمامسة الخاصة (موبايل، ميلاد، أب الاعتراف...): للمسئول بس
+    match /people/{p} {
+      allow read, write: if admin();
+    }
+
     match /drafts/{m} {
       allow read, write: if admin();
     }
