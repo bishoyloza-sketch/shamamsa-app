@@ -1,0 +1,35 @@
+diff --git a/lib/data/names.dart b/lib/data/names.dart
+--- a/lib/data/names.dart
++++ b/lib/data/names.dart
+@@ -13,0 +14,8 @@ String normName(String s) => s
++/// نفس الشخص حتى لو اسمه مكتوب ثلاثي مرة ورباعي مرة: «عاطف فريد جبران» و«عاطف فريد جبران عطالله».
++bool sameName(String a, String b) {
++  final x = normName(a), y = normName(b);
++  if (x == y) return true;
++  final (s, l) = x.length < y.length ? (x, y) : (y, x);
++  return s.split(' ').length >= 3 && l.startsWith('$s ');
++}
++
+diff --git a/lib/data/store.dart b/lib/data/store.dart
+--- a/lib/data/store.dart
++++ b/lib/data/store.dart
+@@ -556 +556 @@ class Store extends ChangeNotifier {
+-            if (e.value != null && !(x.id == m.id && e.key == seat) && normName(nameOf(e.value)) == n) (x, e.key),
++            if (e.value != null && !(x.id == m.id && e.key == seat) && sameName(nameOf(e.value), n)) (x, e.key),
+diff --git a/lib/screens/person.dart b/lib/screens/person.dart
+--- a/lib/screens/person.dart
++++ b/lib/screens/person.dart
+@@ -68 +67,0 @@ class _PersonScreenState extends State<PersonScreen> {
+-    final n = normName(widget.name);
+@@ -73 +72 @@ class _PersonScreenState extends State<PersonScreen> {
+-            if (e.value != null && normName(s.nameOf(e.value)) == n) (m, e.key),
++            if (e.value != null && sameName(s.nameOf(e.value), widget.name)) (m, e.key),
+diff --git a/lib/screens/schedule.dart b/lib/screens/schedule.dart
+--- a/lib/screens/schedule.dart
++++ b/lib/screens/schedule.dart
+@@ -695 +695 @@ class _Grid extends StatelessWidget {
+-                  Text.rich(
++                  FittedBox(fit: BoxFit.scaleDown, child: Text.rich(
+@@ -702 +702 @@ class _Grid extends StatelessWidget {
+-                  ),
++                  )),
