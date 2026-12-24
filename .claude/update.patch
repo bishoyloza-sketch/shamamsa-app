@@ -1,0 +1,20 @@
+diff --git a/lib/data/rules.dart b/lib/data/rules.dart
+index 9e39fb2..ff2fc81 100644
+--- a/lib/data/rules.dart
++++ b/lib/data/rules.dart
+@@ -12,0 +13 @@ class Rules {
++  static const boulosFirst = ['عاطف فريد']; // بياخد أطول قراية (البولس) حتى لو معاه حد أكبر
+@@ -21,0 +23,2 @@ class Rules {
++  static bool takesBoulos(Deacon d) => _match(d, boulosFirst);
++
+diff --git a/lib/data/scheduler.dart b/lib/data/scheduler.dart
+index 20a6406..0f64223 100644
+--- a/lib/data/scheduler.dart
++++ b/lib/data/scheduler.dart
+@@ -164,0 +165,6 @@ class Scheduler {
++    for (final id in [...rest]) {
++      if (!Rules.takesBoulos(deacons[id]!) || !free.contains(Seat.boulos)) continue;
++      put(id, m, Seat.boulos);
++      free.remove(Seat.boulos);
++      rest.remove(id);
++    }
