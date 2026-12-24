@@ -1,0 +1,419 @@
+diff --git a/lib/data/live.dart b/lib/data/live.dart
+--- a/lib/data/live.dart
++++ b/lib/data/live.dart
+@@ -20,0 +21 @@ import 'store.dart';
++///   people/{الاسم}    بيانات الشماس اللي بيكتبها المسئول (للمسئول بس)
+@@ -331,0 +333,6 @@ class Live {
++      _subs.add(_db.collection('people').snapshots().listen((q) {
++        s.people
++          ..clear()
++          ..addAll({for (final d in q.docs) d.id: Person.of(d.data())});
++        s.changed();
++      }, onError: (Object e) => debugPrint('people: $e')));
+@@ -379,0 +387 @@ class Live {
++    s.people.clear();
+@@ -503,0 +512,3 @@ class Live {
++  Future<void> savePerson(String key, Map<String, Object?> data) =>
++      _db.doc('people/$key').set({...data, 'updatedAt': FieldValue.serverTimestamp()});
++
+diff --git a/lib/data/store.dart b/lib/data/store.dart
+--- a/lib/data/store.dart
++++ b/lib/data/store.dart
+@@ -68 +68,2 @@ class Store extends ChangeNotifier {
+-              if (v != null && v.startsWith('n:')) v.substring(2),
++              if (v != null && v.startsWith('n:') && !_fathers(v)) v.substring(2),
++        for (final p in people.values) p.name,
+@@ -70,0 +72,37 @@ class Store extends ChangeNotifier {
++  /// «الآباء» أو «أبونا فلان» في إنجيل القداس: مش اسم شماس
++  static bool _fathers(String v) => RegExp('^n:(الآباء|الاباء|أبونا|ابونا|القس|القمص)').hasMatch(v);
++
++  // ---------------- بيانات الشمامسة (للمسئول) ----------------
++  final Map<String, Person> people = {}; // الاسم بعد التوحيد -> البيانات
++
++  Deacon? accountOf(String name) {
++    final n = normName(name);
++    return deacons.values.where((d) => normName(d.name) == n).firstOrNull;
++  }
++
++  /// بالاسم، ولو الشماس سجّل باسم مكتوب بطريقة تانية بنعرفه من رقم الموبايل
++  Person? personOf(String name) {
++    final p = people[normName(name)];
++    if (p != null) return p;
++    final ph = accountOf(name)?.phone ?? '';
++    return ph.isEmpty ? null : people.values.where((x) => x.phone == ph).firstOrNull;
++  }
++
++  /// بترجع رسالة لو فيه غلط
++  String? savePerson(Person p) {
++    final ph = p.phone.trim().isEmpty ? '' : _cleanPhone(p.phone);
++    if (ph.isNotEmpty && !RegExp(r'^01[0125][0-9]{8}$').hasMatch(ph)) return 'رقم الموبايل لازم يبقى ١١ رقم ويبدأ بـ 01';
++    final old = personOf(p.name);
++    final v = Person(name: old?.name ?? p.name.trim(), phone: ph, birthDate: p.birthDate, rank: p.rank.trim(), father: p.father.trim(), address: p.address.trim(), notes: p.notes.trim());
++    people[normName(v.name)] = v;
++    if (live) Live.i.savePerson(normName(v.name), v.json);
++    // سنة الميلاد بتتظبط في حسابه كمان، لأن ترتيب المذبح بيعتمد عليها
++    final d = accountOf(p.name), by = int.tryParse(v.birthDate.split('-').first);
++    if (d != null && by != null && d.birthYear != by) {
++      d.birthYear = by;
++      if (live) Live.i.setUser(d.id, {'birthYear': by});
++    }
++    notifyListeners();
++    return null;
++  }
++
+@@ -109,0 +148,2 @@ class Store extends ChangeNotifier {
++    final f = m.feast;
++    if (f != null) return f.startsWith('برامون') ? (at(5, 30), at(17, 0)) : (at(0, 0).subtract(const Duration(hours: 7)), at(12, 0));
+@@ -120 +160,2 @@ class Store extends ChangeNotifier {
+-    final today = massesOn(now).where((m) {
++    // قداس العيد بالليل، فبنبص على بكرة كمان. ولو العيد قداسين بنسجل اللي هو فيه بس.
++    final today = [...massesOn(now), ...massesOn(DateTime(now.year, now.month, now.day + 1))].where((m) {
+@@ -121,0 +163,2 @@ class Store extends ChangeNotifier {
++      if (m.feast != null && m.twoMasses && m.n == 2 && !m.seats.values.any((v) => isMe(v))) return false;
++      if (m.feast != null && m.twoMasses && m.n == 1 && massesOn(m.date).any((x) => x.n == 2 && x.seats.values.any((v) => isMe(v))) && !m.seats.values.any((v) => isMe(v))) return false;
+@@ -507 +550 @@ class Store extends ChangeNotifier {
+-    if (n.split(' ').length < 2) return const [];
++    if (n.split(' ').length < 2 || _fathers('n:$name')) return const [];
+@@ -553,3 +596,3 @@ class Store extends ChangeNotifier {
+-    if (seat == Seat.altar4) {
+-      // الخادم الرابع اختياري: المكان بيختفي، والمسئول بس اللي يعرف
+-      _note('admin', 'اعتذار الخادم الرابع', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
++    if (isExtra(seat)) {
++      // مكان زيادة: بيختفي، والمسئول بس اللي يعرف
++      _note('admin', 'اعتذار عن ${seatLabel[seat]}', '${me?.name ?? ''} · ${dayTitle(m.date)} · ${m.title}', NoteKind.info, DateTime.now());
+diff --git a/lib/models.dart b/lib/models.dart
+--- a/lib/models.dart
++++ b/lib/models.dart
+@@ -16,2 +16,2 @@ enum Status { pending, approved, rejected }
+-/// altar4 = خادم مذبح رابع اختياري، المسئول بس اللي بيضيفه.
+-enum Seat { altar1, altar2, altar3, altar4, bakr, boulos, kath, praxis }
++/// altar4 وما بعده = خدام مذبح زيادة، و injil = إنجيل القداس. اختياريين، والمسئول بس اللي بيضيفهم.
++enum Seat { altar1, altar2, altar3, altar4, altar5, altar6, altar7, altar8, altar9, altar10, altar11, altar12, bakr, boulos, kath, praxis, injil }
+@@ -23,0 +24,8 @@ const seatLabel = {
++  Seat.altar5: 'مذبح',
++  Seat.altar6: 'مذبح',
++  Seat.altar7: 'مذبح',
++  Seat.altar8: 'مذبح',
++  Seat.altar9: 'مذبح',
++  Seat.altar10: 'مذبح',
++  Seat.altar11: 'مذبح',
++  Seat.altar12: 'مذبح',
+@@ -27,0 +36 @@ const seatLabel = {
++  Seat.injil: 'إنجيل القداس',
+@@ -30 +39,5 @@ const seatLabel = {
+-bool isAltar(Seat s) => s == Seat.altar1 || s == Seat.altar2 || s == Seat.altar3 || s == Seat.altar4;
++bool isAltar(Seat s) => s.index <= Seat.altar12.index;
++
++/// الخانات الاختيارية: بتظهر بس لو المسئول حط حد فيها
++const extraAltars = [Seat.altar4, Seat.altar5, Seat.altar6, Seat.altar7, Seat.altar8, Seat.altar9, Seat.altar10, Seat.altar11, Seat.altar12];
++bool isExtra(Seat s) => s == Seat.injil || extraAltars.contains(s);
+@@ -81 +94 @@ class Mass {
+-        if (s == Seat.altar4) return seats[s] != null; // بيظهر بس لو المسئول حط حد فيه
++        if (isExtra(s)) return seats[s] != null; // بيظهر بس لو المسئول حط حد فيه
+@@ -83 +96 @@ class Mass {
+-        if (s == Seat.kath && date.weekday == DateTime.friday && n == 1) return false;
++        if (s == Seat.kath && date.weekday == DateTime.friday && n == 1 && feast == null) return false;
+@@ -88 +101,21 @@ class Mass {
+-  String get title => twoMasses ? (n == 1 ? 'القداس الأول' : 'القداس الثاني') : 'القداس';
++  String? get feast => feastOf(date);
++
++  /// «قداس عيد الميلاد الأول» أو «برامون عيد الغطاس» أو «القداس الأول»
++  String get title {
++    final f = feast;
++    if (f == null) return twoMasses ? (n == 1 ? 'القداس الأول' : 'القداس الثاني') : 'القداس';
++    final name = f.startsWith('برامون') ? f : 'قداس $f';
++    return twoMasses ? '$name ${n == 1 ? 'الأول' : 'الثاني'}' : name;
++  }
++}
++
++/// بيانات شماس بيكتبها المسئول (حتى لو مالوش حساب). المسئول بس اللي يشوفها.
++class Person {
++  final String name, phone, birthDate, rank, father, address, notes; // birthDate: yyyy-mm-dd
++  const Person({required this.name, this.phone = '', this.birthDate = '', this.rank = '', this.father = '', this.address = '', this.notes = ''});
++  factory Person.of(Map<String, dynamic> x) {
++    String g(String k) => x[k] as String? ?? '';
++    return Person(name: g('name'), phone: g('phone'), birthDate: g('birthDate'), rank: g('rank'), father: g('father'), address: g('address'), notes: g('notes'));
++  }
++  Map<String, Object?> get json =>
++      {'name': name, 'phone': phone, 'birthDate': birthDate, 'rank': rank, 'father': father, 'address': address, 'notes': notes};
+@@ -131,2 +164,20 @@ String nextMonthKey(String key) {
+-bool hasTwoMasses(DateTime d) => d.weekday == DateTime.friday || d.weekday == DateTime.sunday;
+-bool hasMass(DateTime d) => d.weekday != DateTime.monday;
++/// عيد الميلاد ٧ يناير، وعيد الغطاس ١١ طوبة (١٩ يناير، و٢٠ يناير في السنة الكبيسة).
++/// البرامون اليوم اللي قبل العيد، ولو العيد حد أو اتنين بيبدأ من الجمعة اللي قبله.
++String? feastOf(DateTime d) {
++  if (d.month != 1) return null;
++  for (final (name, day) in [('عيد الميلاد', 7), ('عيد الغطاس', d.year % 4 == 0 ? 20 : 19)]) {
++    if (d.day == day) return name;
++    final wd = DateTime(d.year, 1, day).weekday;
++    final days = wd == DateTime.monday ? 3 : (wd == DateTime.sunday ? 2 : 1);
++    if (d.day < day && d.day >= day - days) return 'برامون $name';
++  }
++  return null;
++}
++
++/// الميلاد قداسين، والغطاس قداس واحد
++bool hasTwoMasses(DateTime d) => switch (feastOf(d)) {
++      'عيد الميلاد' => true,
++      'عيد الغطاس' => false,
++      _ => d.weekday == DateTime.friday || d.weekday == DateTime.sunday,
++    };
++bool hasMass(DateTime d) => d.weekday != DateTime.monday || feastOf(d) != null;
+@@ -145 +196 @@ List<Mass> massesOfMonth(String key) {
+-      if (d.weekday == DateTime.friday && n == 2) {
++      if (d.weekday == DateTime.friday && n == 2 && feastOf(d) == null) {
+diff --git a/lib/screens/booking.dart b/lib/screens/booking.dart
+--- a/lib/screens/booking.dart
++++ b/lib/screens/booking.dart
+@@ -225 +225 @@ class _BookingScreenState extends State<BookingScreen> {
+-  String _short(Mass m) => '${dayNames[m.date.weekday]} ${ar(m.date.day)}${m.twoMasses ? (m.n == 1 ? ' · الأول' : ' · الثاني') : ''}';
++  String _short(Mass m) => '${dayNames[m.date.weekday]} ${ar(m.date.day)}${m.feast != null ? ' · ${m.title}' : m.twoMasses ? (m.n == 1 ? ' · الأول' : ' · الثاني') : ''}';
+@@ -307 +307 @@ class _BookingScreenState extends State<BookingScreen> {
+-                if (m.twoMasses) TextSpan(text: m.n == 1 ? '  القداس الأول' : '  القداس الثاني', style: const TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 12)),
++                if (m.twoMasses || m.feast != null) TextSpan(text: '  ${m.title}', style: const TextStyle(color: C.gold, fontWeight: FontWeight.w700, fontSize: 12)),
+diff --git a/lib/screens/person.dart b/lib/screens/person.dart
+new file mode 100644
+--- /dev/null
++++ b/lib/screens/person.dart
+@@ -0,0 +1,126 @@
++import 'package:flutter/material.dart';
++
++import '../data/names.dart';
++import '../data/store.dart';
++import '../models.dart';
++import '../theme.dart';
++import '../widgets/common.dart';
++
++/// بيانات شماس، للمسئول بس: بتتفتح بضغطة طويلة على الاسم في الجدول أو من الكشف.
++void openPerson(BuildContext context, String name, [VoidCallback? done]) => Navigator.of(context)
++    .push(MaterialPageRoute(builder: (_) => PersonScreen(name: name)))
++    .then((_) => done?.call());
++
++class PersonScreen extends StatefulWidget {
++  final String name;
++  const PersonScreen({super.key, required this.name});
++  @override
++  State<PersonScreen> createState() => _PersonScreenState();
++}
++
++class _PersonScreenState extends State<PersonScreen> {
++  Store get s => Store.i;
++  static const ranks = ['إبصالتس', 'أغنسطس', 'إيبودياكون', 'دياكون'];
++  late final Deacon? acc = s.accountOf(widget.name);
++  late final Person? old = s.personOf(widget.name);
++  late final phone = TextEditingController(text: (old?.phone ?? '').isNotEmpty ? old!.phone : acc?.phone ?? '');
++  late final List<String> _b = (old?.birthDate ?? '').split('-');
++  late final year = TextEditingController(text: _b.first.isNotEmpty ? _b.first : '${acc?.birthYear ?? ''}');
++  late final month = TextEditingController(text: _b.length == 3 ? '${int.parse(_b[1])}' : '');
++  late final day = TextEditingController(text: _b.length == 3 ? '${int.parse(_b[2])}' : '');
++  late final rank = TextEditingController(text: old?.rank ?? '');
++  late final father = TextEditingController(text: old?.father ?? '');
++  late final address = TextEditingController(text: (old?.address ?? '').isNotEmpty ? old!.address : acc?.address ?? '');
++  late final notes = TextEditingController(text: old?.notes ?? '');
++
++  @override
++  void dispose() {
++    for (final c in [phone, year, month, day, rank, father, address, notes]) {
++      c.dispose();
++    }
++    super.dispose();
++  }
++
++  /// السنة لوحدها تنفع، ولو اليوم والشهر مكتوبين لازم يبقى تاريخ صحيح. null = غلط
++  String? _birth() {
++    final y = int.tryParse(year.text), m = int.tryParse(month.text), d = int.tryParse(day.text);
++    if (year.text.isEmpty && month.text.isEmpty && day.text.isEmpty) return '';
++    if (y == null || y < 1920 || y > DateTime.now().year) return null;
++    if (month.text.isEmpty && day.text.isEmpty) return '$y';
++    if (m == null || d == null) return null;
++    final x = DateTime(y, m, d);
++    return x.month == m && x.day == d ? ymd(x) : null;
++  }
++
++  void _save() {
++    final b = _birth();
++    if (b == null) {
++      toast(context, 'تاريخ الميلاد مش مظبوط');
++      return;
++    }
++    final err = s.savePerson(Person(name: widget.name, phone: phone.text, birthDate: b, rank: rank.text, father: father.text, address: address.text, notes: notes.text));
++    toast(context, err ?? 'اتحفظت بيانات ${widget.name}');
++    if (err == null) Navigator.pop(context);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final n = normName(widget.name);
++    final served = <(Mass, Seat)>[
++      for (final l in s.months.values)
++        for (final m in l)
++          for (final e in m.seats.entries)
++            if (e.value != null && normName(s.nameOf(e.value)) == n) (m, e.key),
++    ]..sort((a, b) => b.$1.id.compareTo(a.$1.id));
++    Widget field(TextEditingController c, String label, {TextInputType? type, int lines = 1}) => Padding(
++          padding: const EdgeInsets.only(bottom: 12),
++          child: TextField(
++            controller: c,
++            keyboardType: type,
++            maxLines: lines,
++            inputFormatters: type == null ? null : [WesternDigits()],
++            decoration: InputDecoration(labelText: label),
++          ),
++        );
++    return Scaffold(
++      appBar: const WineHeader(title: 'بيانات الشماس', back: true),
++      body: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 30), children: [
++        Text(widget.name, style: const TextStyle(color: C.wine, fontWeight: FontWeight.w800, fontSize: 19)),
++        Text(
++          acc != null ? '✓ مسجل في البرنامج برقم ${acc!.phone}' : 'مالوش حساب. لما يسجّل بنفس الاسم أو الموبايل البيانات دي هتتربط بيه لوحدها.',
++          style: TextStyle(color: acc != null ? C.green : C.muted, fontSize: 13),
++        ),
++        const SizedBox(height: 14),
++        field(phone, 'الموبايل', type: TextInputType.phone),
++        Row(children: [
++          Expanded(child: field(day, 'يوم الميلاد', type: TextInputType.number)),
++          const SizedBox(width: 8),
++          Expanded(child: field(month, 'الشهر', type: TextInputType.number)),
++          const SizedBox(width: 8),
++          Expanded(child: field(year, 'السنة', type: TextInputType.number)),
++        ]),
++        Wrap(spacing: 8, children: [
++          for (final r in ranks) ChoiceChipX(label: r, on: rank.text == r, onTap: () => setState(() => rank.text = r)),
++        ]),
++        const SizedBox(height: 8),
++        field(rank, 'الرتبة'),
++        field(father, 'أب الاعتراف'),
++        field(address, 'العنوان', lines: 2),
++        field(notes, 'ملاحظات', lines: 2),
++        FilledButton(onPressed: _save, child: const Text('حفظ')),
++        const SizedBox(height: 6),
++        const Text('المسئول بس اللي بيشوف الصفحة دي.', textAlign: TextAlign.center, style: TextStyle(color: C.muted, fontSize: 12)),
++        SectionTitle('خدماته في الجداول (${ar(served.length)})'),
++        if (served.isEmpty) const Text('مفيش خدمات في الجداول الموجودة', style: TextStyle(color: C.muted)),
++        for (final (m, seat) in served)
++          Padding(
++            padding: const EdgeInsets.symmetric(vertical: 3),
++            child: Row(children: [
++              Expanded(child: Text('${dayTitle(m.date)} · ${m.title}', style: const TextStyle(fontSize: 13))),
++              Text(seatLabel[seat]!, style: const TextStyle(color: C.wine, fontSize: 12.5, fontWeight: FontWeight.w700)),
++            ]),
++          ),
++      ]),
++    );
++  }
++}
+diff --git a/lib/screens/roster.dart b/lib/screens/roster.dart
+--- a/lib/screens/roster.dart
++++ b/lib/screens/roster.dart
+@@ -7,0 +8 @@ import '../widgets/common.dart';
++import 'person.dart';
+@@ -97 +98,2 @@ class _RosterScreenState extends State<RosterScreen> {
+-    final notReg = s.rosterNames.where((n) => !registered.contains(normName(n)) && (text.isEmpty || normName(n).contains(text))).toList();
++    final seen = <String>{};
++    final notReg = s.allNames.where((n) => !registered.contains(normName(n)) && seen.add(normName(n)) && (text.isEmpty || normName(n).contains(text))).toList()..sort();
+@@ -152 +154 @@ class _RosterScreenState extends State<RosterScreen> {
+-                title: Text('في الكشف ولسه ماسجلوش في البرنامج (${ar(notReg.length)})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
++                title: Text('لسه ماسجلوش في البرنامج: دوس على الاسم تكتب بياناته (${ar(notReg.length)})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+@@ -155,3 +157,6 @@ class _RosterScreenState extends State<RosterScreen> {
+-                    Align(
+-                      alignment: AlignmentDirectional.centerStart,
+-                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), child: Text(n, style: const TextStyle(fontSize: 13.5))),
++                    ListTile(
++                      dense: true,
++                      visualDensity: VisualDensity.compact,
++                      title: Text(n, style: const TextStyle(fontSize: 13.5)),
++                      trailing: s.personOf(n)?.phone.isNotEmpty == true ? Text(s.personOf(n)!.phone, style: const TextStyle(color: C.muted)) : const Icon(Icons.edit_outlined, size: 18, color: C.gold),
++                      onTap: () => openPerson(context, n, () => setState(() {})),
+@@ -222 +227,11 @@ class _RosterScreenState extends State<RosterScreen> {
+-          const SizedBox(height: 12),
++          Align(
++            alignment: AlignmentDirectional.centerStart,
++            child: TextButton.icon(
++              onPressed: () {
++                Navigator.pop(c);
++                openPerson(context, d.name, () => setState(() {}));
++              },
++              icon: const Icon(Icons.badge_outlined, size: 18),
++              label: const Text('بيانات الشماس'),
++            ),
++          ),
+diff --git a/lib/screens/schedule.dart b/lib/screens/schedule.dart
+--- a/lib/screens/schedule.dart
++++ b/lib/screens/schedule.dart
+@@ -8,0 +9 @@ import '../widgets/common.dart';
++import 'person.dart';
+@@ -332 +333 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
+-      final rows = groups.fold<int>(0, (a, g) => a + 4 + _Grid.altarSeats(g, false).length);
++      final rows = groups.fold<int>(0, (a, g) => a + _Grid.readingSeats(g, false).length + _Grid.altarSeats(g, false).length);
+@@ -517 +518 @@ Future<void> withdrawFlow(BuildContext context, Mass m, Seat seat, VoidCallback
+-  if (context.mounted) toast(context, seat == Seat.altar4 ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
++  if (context.mounted) toast(context, isExtra(seat) ? 'تم الاعتذار، والمسئول هيعرف' : 'تم الاعتذار، وإشعار المكان الفاضي اتبعت للكل');
+@@ -648 +649,3 @@ class _Grid extends StatelessWidget {
+-  static const readings = [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis];
++  /// إنجيل القداس بيظهر لو مكتوب فيه حد، أو للمسئول في صفحة اليوم علشان يكتبه
++  static List<Seat> readingSeats(List<Mass> ms, bool canAdd) =>
++      [Seat.bakr, Seat.boulos, Seat.kath, Seat.praxis, if (canAdd || ms.any((m) => m.seats[Seat.injil] != null)) Seat.injil];
+@@ -650 +653,4 @@ class _Grid extends StatelessWidget {
+-  /// ٣ خدام مذبح، والرابع بيظهر لو متحط فيه حد، أو للمسئول في صفحة اليوم علشان يضيفه
++  /// أول خانة زيادة فاضية: اللي بيظهر فيها «إضافة خادم»
++  static Seat? nextExtra(Mass m) => extraAltars.where((x) => m.seats[x] == null).firstOrNull;
++
++  /// ٣ خدام مذبح، والزيادة بتظهر لو متحط فيها حد، وللمسئول سطر زيادة في صفحة اليوم علشان يضيف براحته
+@@ -655 +661,2 @@ class _Grid extends StatelessWidget {
+-        if (canAdd || ms.any((m) => m.seats[Seat.altar4] != null)) Seat.altar4,
++        for (final x in extraAltars)
++          if (ms.any((m) => m.seats[x] != null || (canAdd && m.special == null && nextExtra(m) == x))) x,
+@@ -662 +669,3 @@ class _Grid extends StatelessWidget {
+-    final altars = altarSeats(masses, onOpenDay == null && Store.i.me?.isAdmin == true && masses.any((m) => m.special == null));
++    final canAdd = onOpenDay == null && s.me?.isAdmin == true && masses.any((m) => m.special == null);
++    final altars = altarSeats(masses, canAdd);
++    final readings = readingSeats(masses, canAdd);
+@@ -688 +697 @@ class _Grid extends StatelessWidget {
+-                      TextSpan(text: showDay ? dayNames[m.date.weekday] : (m.special ?? m.title)),
++                      TextSpan(text: showDay ? (m.feast ?? dayNames[m.date.weekday]) : (m.special ?? m.title)),
+@@ -759 +768 @@ class _Grid extends StatelessWidget {
+-      if (seat == Seat.altar4 && s.me?.isAdmin == true && onOpenDay == null) {
++      if (s.me?.isAdmin == true && onOpenDay == null && m.special == null && (seat == Seat.injil || seat == nextExtra(m))) {
+@@ -764 +773 @@ class _Grid extends StatelessWidget {
+-            child: Center(child: Text('＋ خادم رابع', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
++            child: Center(child: Text(seat == Seat.injil ? '＋ اكتب القارئ' : '＋ إضافة خادم', style: TextStyle(color: const Color(0xFFB08A3A), fontSize: font * .82, fontWeight: FontWeight.w700))),
+@@ -818,0 +828,2 @@ class _Grid extends StatelessWidget {
++      // ضغطة طويلة: بيانات الشماس (للمسئول)
++      onLongPress: admin && seat != Seat.injil ? () => openPerson(context, full) : null,
+@@ -866 +877,12 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
+-        NameField(controller: ctl, pool: () => s.allNames, label: 'حط حد بداله (اكتب الاسم)', autofocus: true),
++        NameField(controller: ctl, pool: () => s.allNames, label: seat == Seat.injil ? 'اسم الشماس، أو أبونا، أو الآباء' : 'حط حد بداله (اكتب الاسم)', autofocus: true),
++        if (seat == Seat.injil)
++          Padding(
++            padding: const EdgeInsets.only(top: 8),
++            child: Wrap(spacing: 8, children: [
++              for (final t in ['الآباء', 'أبونا '])
++                ActionChip(
++                  label: Text(t.trim()),
++                  onPressed: () => ctl.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length)),
++                ),
++            ]),
++          ),
+@@ -882 +904,2 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
+-            if (ctl.text.trim().split(RegExp(r'\s+')).length < 2) return;
++            // في الخانات الزيادة ينفع اسم واحد («الآباء» أو طفل)
++            if (ctl.text.trim().split(RegExp(r'\s+')).length < 2 && !(isExtra(seat) && ctl.text.trim().length > 1)) return;
+@@ -889,0 +913,9 @@ Future<void> adminSeatSheet(BuildContext context, Mass m, Seat seat, VoidCallbac
++        if (cur != null && seat != Seat.injil)
++          TextButton.icon(
++            onPressed: () {
++              Navigator.pop(c);
++              openPerson(context, s.nameOf(cur));
++            },
++            icon: const Icon(Icons.badge_outlined, size: 18, color: C.wine),
++            label: Text('بيانات ${s.nameOf(cur).split(' ').take(2).join(' ')}', style: const TextStyle(color: C.wine, fontWeight: FontWeight.w700)),
++          ),
+diff --git a/firestore.rules b/firestore.rules
+--- a/firestore.rules
++++ b/firestore.rules
+@@ -39,0 +40,5 @@ service cloud.firestore {
++    // بيانات الشمامسة الخاصة (موبايل، ميلاد، أب الاعتراف...): للمسئول بس
++    match /people/{p} {
++      allow read, write: if admin();
++    }
++
