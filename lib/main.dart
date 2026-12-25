@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'data/store.dart';
 import 'data/fresh.dart';
+import 'data/live.dart';
 import 'data/updater.dart';
 import 'shell.dart';
 import 'screens/booking.dart';
@@ -55,10 +56,22 @@ class Root extends StatefulWidget {
 }
 
 class _RootState extends State<Root> {
+  Timer? _slowTimer;
+  bool _slow = false; // الفتح طوّل: نقول للمستخدم ونديله زرار بدل ما الشعار يفضل واقف
+
   @override
   void initState() {
     super.initState();
     Store.i.load();
+    _slowTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && !Store.i.loaded) setState(() => _slow = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _slowTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -82,7 +95,18 @@ class _RootState extends State<Root> {
                         textAlign: TextAlign.center,
                         style: TextStyle(color: C.muted),
                       ),
+                    )
+                  else if (_slow || s.openFailed)
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        'البرنامج مش قادر يوصل للسيرفر. جرّب تاني أو غيّر الشبكة. (${Live.stage})',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: C.muted),
+                      ),
                     ),
+                  if (s.offline || _slow || s.openFailed)
+                    const FilledButton(onPressed: reloadNow, child: Text('حاول تاني')),
                 ],
               ),
             ),
