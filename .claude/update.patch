@@ -1,0 +1,116 @@
+diff --git a/lib/data/fresh_stub.dart b/lib/data/fresh_stub.dart
+index 63dfb59..ccd2ef2 100644
+--- a/lib/data/fresh_stub.dart
++++ b/lib/data/fresh_stub.dart
+@@ -7,0 +8,2 @@ void reloadNow() {}
++bool localDbOff() => false;
++void localDbFailed() {}
+diff --git a/lib/data/fresh_web.dart b/lib/data/fresh_web.dart
+index d633f52..e90275e 100644
+--- a/lib/data/fresh_web.dart
++++ b/lib/data/fresh_web.dart
+@@ -26,0 +27,23 @@ void reloadNow() => web.window.location.reload();
++/// في بعض الموبايلات قاعدة البيانات المحلية (بتاعة الشغل من غير نت) بتعلّق والبرنامج مابيفتحش.
++/// ساعتها بنقفلها ٣ أيام ونفتح من السيرفر على طول.
++const _dbOffKey = 'localDbOffAt';
++const _dbOffFor = Duration(days: 3);
++
++bool localDbOff() {
++  try {
++    final at = int.tryParse(web.window.localStorage.getItem(_dbOffKey) ?? '');
++    return at != null && DateTime.now().millisecondsSinceEpoch - at < _dbOffFor.inMilliseconds;
++  } catch (_) {
++    return false;
++  }
++}
++
++void localDbFailed() {
++  try {
++    web.window.localStorage.setItem(_dbOffKey, '${DateTime.now().millisecondsSinceEpoch}');
++  } catch (_) {
++    return; // من غير تخزين مانعيدش التحميل، علشان مايلفّش على نفسه
++  }
++  reloadNow();
++}
++
+diff --git a/lib/data/live.dart b/lib/data/live.dart
+index 73b19f8..fa08109 100644
+--- a/lib/data/live.dart
++++ b/lib/data/live.dart
+@@ -10,0 +11 @@ import '../models.dart';
++import 'fresh.dart';
+@@ -36,0 +38,3 @@ class Live {
++  /// البرنامج واقف عند أنهي خطوة وهو بيفتح (بتظهر لو الفتح اتأخر)
++  static String stage = '1';
++
+@@ -42 +46,3 @@ class Live {
+-      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
++      FirebaseFirestore.instance.settings = localDbOff()
++          ? const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: false)
++          : const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
+@@ -51,0 +58 @@ class Live {
++    stage = '2';
+@@ -235,0 +243 @@ class Live {
++  Timer? _dbTimer;
+@@ -237,0 +246 @@ class Live {
++    stage = '3';
+@@ -238,0 +248,7 @@ class Live {
++    _dbTimer?.cancel();
++    // لو مفيش أي رد خالص (لا من المحفوظ ولا من السيرفر) تبقى قاعدة البيانات المحلية معلّقة
++    if (kIsWeb && !s.loaded && !localDbOff()) {
++      _dbTimer = Timer(const Duration(seconds: 7), () {
++        if (!s.loaded && !s.offline) localDbFailed();
++      });
++    }
+@@ -239,0 +256 @@ class Live {
++      _dbTimer?.cancel();
+diff --git a/lib/data/store.dart b/lib/data/store.dart
+index 4d0cd14..565964b 100644
+--- a/lib/data/store.dart
++++ b/lib/data/store.dart
+@@ -57,0 +58 @@ class Store extends ChangeNotifier {
++  bool openFailed = false; // الفتح وقع بخطأ
+@@ -203,2 +204,8 @@ class Store extends ChangeNotifier {
+-      await Live.init();
+-      Live.i.start();
++      try {
++        await Live.init();
++        Live.i.start();
++      } catch (e) {
++        debugPrint('open: $e');
++        openFailed = true;
++        changed();
++      }
+diff --git a/lib/main.dart b/lib/main.dart
+index fc877e5..ed0e46b 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -8,0 +9 @@ import 'data/fresh.dart';
++import 'data/live.dart';
+@@ -57,0 +59,3 @@ class _RootState extends State<Root> {
++  Timer? _slowTimer;
++  bool _slow = false; // الفتح طوّل: نقول للمستخدم ونديله زرار بدل ما الشعار يفضل واقف
++
+@@ -61,0 +66,9 @@ class _RootState extends State<Root> {
++    _slowTimer = Timer(const Duration(seconds: 12), () {
++      if (mounted && !Store.i.loaded) setState(() => _slow = true);
++    });
++  }
++
++  @override
++  void dispose() {
++    _slowTimer?.cancel();
++    super.dispose();
+@@ -84,0 +98,9 @@ class _RootState extends State<Root> {
++                    )
++                  else if (_slow || s.openFailed)
++                    Padding(
++                      padding: const EdgeInsets.all(20),
++                      child: Text(
++                        'البرنامج مش قادر يوصل للسيرفر. جرّب تاني أو غيّر الشبكة. (${Live.stage})',
++                        textAlign: TextAlign.center,
++                        style: const TextStyle(color: C.muted),
++                      ),
+@@ -85,0 +108,2 @@ class _RootState extends State<Root> {
++                  if (s.offline || _slow || s.openFailed)
++                    const FilledButton(onPressed: reloadNow, child: Text('حاول تاني')),
