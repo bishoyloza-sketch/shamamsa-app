@@ -24,6 +24,29 @@ Future<String?> _live() async {
 
 void reloadNow() => web.window.location.reload();
 
+/// في بعض الموبايلات قاعدة البيانات المحلية (بتاعة الشغل من غير نت) بتعلّق والبرنامج مابيفتحش.
+/// ساعتها بنقفلها ٣ أيام ونفتح من السيرفر على طول.
+const _dbOffKey = 'localDbOffAt';
+const _dbOffFor = Duration(days: 3);
+
+bool localDbOff() {
+  try {
+    final at = int.tryParse(web.window.localStorage.getItem(_dbOffKey) ?? '');
+    return at != null && DateTime.now().millisecondsSinceEpoch - at < _dbOffFor.inMilliseconds;
+  } catch (_) {
+    return false;
+  }
+}
+
+void localDbFailed() {
+  try {
+    web.window.localStorage.setItem(_dbOffKey, '${DateTime.now().millisecondsSinceEpoch}');
+  } catch (_) {
+    return; // من غير تخزين مانعيدش التحميل، علشان مايلفّش على نفسه
+  }
+  reloadNow();
+}
+
 /// وقت فتح البرنامج أو الرجوع له: لو فيه نسخة أحدث، بيعيد التحميل لوحده
 Future<void> reloadIfNewVersion() async {
   if (_stamp.isEmpty) return;

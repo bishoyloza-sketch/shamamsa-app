@@ -55,6 +55,7 @@ class Store extends ChangeNotifier {
   bool loaded = false;
 
   /// true = مفيش نت، والبيانات من آخر نسخة محفوظة على الموبايل
+  bool openFailed = false; // الفتح وقع بخطأ
   bool offline = false;
 
   // ---------------- الأسامي (للاقتراح وانت بتكتب) ----------------
@@ -200,8 +201,14 @@ class Store extends ChangeNotifier {
   Future<void> load() async {
     if (loaded) return;
     if (live) {
-      await Live.init();
-      Live.i.start();
+      try {
+        await Live.init();
+        Live.i.start();
+      } catch (e) {
+        debugPrint('open: $e');
+        openFailed = true;
+        changed();
+      }
       return;
     }
     final js = jsonDecode(await rootBundle.loadString('assets/seed/seed.json')) as Map<String, dynamic>;

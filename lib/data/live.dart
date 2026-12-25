@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../firebase_options.dart';
 import '../models.dart';
+import 'fresh.dart';
 import 'store.dart';
 
 /// الربط بـ Firebase: الدخول برسالة SMS أول مرة ثم كلمة السر، والبيانات كلها من Firestore لحظة بلحظة.
@@ -34,12 +35,17 @@ class Live {
   String? _verificationId;
   String? _uid;
 
+  /// البرنامج واقف عند أنهي خطوة وهو بيفتح (بتظهر لو الفتح اتأخر)
+  static String stage = '1';
+
   static Future<void> init() async {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
     // البيانات بتتحفظ على الموبايل علشان البرنامج يفتح من غير نت، والتعديلات بتتبعت لوحدها لما النت يرجع.
     // بعض الشبكات بتقطع الاتصال المستمر بتاع Firestore، فنستخدم long polling علشان مايعلقش.
     if (kIsWeb) {
-      FirebaseFirestore.instance.settings = const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
+      FirebaseFirestore.instance.settings = localDbOff()
+          ? const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: false)
+          : const Settings(webExperimentalForceLongPolling: true, persistenceEnabled: true, webPersistentTabManager: WebPersistentMultipleTabManager());
     }
   }
 
@@ -49,6 +55,7 @@ class Live {
   static String emailOf(String phone) => '$phone@shamamsa-zaher.app';
 
   void start() {
+    stage = '2';
     // أسامي الكشف للاقتراح في التسجيل (أسامي بس)
     _db.doc('roster/names').get().then((d) {
       s.rosterNames = ((d.data()?['names'] as List?) ?? []).cast<String>();
@@ -233,10 +240,20 @@ class Live {
   // ---------------- البيانات ----------------
 
   StreamSubscription? _meSub;
+  Timer? _dbTimer;
 
   void _watchMe(User u) {
+    stage = '3';
     _meSub?.cancel();
+    _dbTimer?.cancel();
+    // لو مفيش أي رد خالص (لا من المحفوظ ولا من السيرفر) تبقى قاعدة البيانات المحلية معلّقة
+    if (kIsWeb && !s.loaded && !localDbOff()) {
+      _dbTimer = Timer(const Duration(seconds: 7), () {
+        if (!s.loaded && !s.offline) localDbFailed();
+      });
+    }
     _meSub = _db.doc('users/${u.uid}').snapshots(includeMetadataChanges: true).listen((doc) {
+      _dbTimer?.cancel();
       if (!doc.metadata.isFromCache) _setOffline(false);
       if (!doc.exists) {
         if (doc.metadata.isFromCache) {
